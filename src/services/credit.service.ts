@@ -4,11 +4,60 @@ import { setSessionContext, getCachedProfile } from "./auth.service";
 import { logAction } from "./audit.service";
 import { ForbiddenError } from "../lib/errors";
 
+export type CreditCustomerSortBy = "default" | "date_desc" | "date_asc";
+
 export interface CreditCustomerSummary {
   customerName: string;
   phone: string;
   totalOutstanding: number;
   isOverdue: boolean;
+  latestGivenDate: string | null;
+}
+
+/**
+ * Sorts aggregated credit customer summaries deterministically.
+ * Preserves priority sorting (overdue first, highest due) for "default",
+ * and places null/invalid dates last for date-based sorting.
+ */
+export function sortCreditSummaries(
+  items: CreditCustomerSummary[],
+  sortBy: CreditCustomerSortBy = "default"
+): CreditCustomerSummary[] {
+  const sorted = [...items];
+
+  const parseTimestamp = (value: string | null | undefined): number | null => {
+    if (!value) return null;
+    const ts = Date.parse(value);
+    return Number.isNaN(ts) ? null : ts;
+  };
+
+  sorted.sort((a, b) => {
+    if (sortBy === "date_desc" || sortBy === "date_asc") {
+      const tsA = parseTimestamp(a.latestGivenDate);
+      const tsB = parseTimestamp(b.latestGivenDate);
+
+      if (tsA === null && tsB !== null) return 1;
+      if (tsA !== null && tsB === null) return -1;
+      if (tsA !== null && tsB !== null && tsA !== tsB) {
+        return sortBy === "date_desc" ? tsB - tsA : tsA - tsB;
+      }
+
+      const nameCmp = a.customerName.localeCompare(b.customerName);
+      if (nameCmp !== 0) return nameCmp;
+      return a.phone.localeCompare(b.phone);
+    }
+
+    if (a.isOverdue && !b.isOverdue) return -1;
+    if (!a.isOverdue && b.isOverdue) return 1;
+    if (b.totalOutstanding !== a.totalOutstanding) {
+      return b.totalOutstanding - a.totalOutstanding;
+    }
+    const nameCmp = a.customerName.localeCompare(b.customerName);
+    if (nameCmp !== 0) return nameCmp;
+    return a.phone.localeCompare(b.phone);
+  });
+
+  return sorted;
 }
 
 export interface CustomerCreditLookupResult {
@@ -200,13 +249,33 @@ export async function getCustomerCreditLookup(
  * Excludes PAID and WRITTEN_OFF ledger entries.
  */
 export async function listCreditCustomers(
-  options?: { skip?: number; take?: number; search?: string }
+  options?: {
+    skip?: number;
+    take?: number;
+    search?: string;
+    sortBy?: CreditCustomerSortBy;
+    startDate?: Date;
+    endDate?: Date;
+  }
 ): Promise<CreditCustomerSummary[] | { data: CreditCustomerSummary[]; total: number }> {
+  const givenDateFilter: { gte?: Date; lte?: Date } = {};
+  if (options?.startDate) {
+    const start = new Date(options.startDate);
+    start.setHours(0, 0, 0, 0);
+    givenDateFilter.gte = start;
+  }
+  if (options?.endDate) {
+    const end = new Date(options.endDate);
+    end.setHours(23, 59, 59, 999);
+    givenDateFilter.lte = end;
+  }
+
   const ledgers = await prisma.creditLedger.findMany({
     where: {
       status: {
         in: [CreditStatus.PENDING, CreditStatus.PARTIAL]
-      }
+      },
+      ...(Object.keys(givenDateFilter).length > 0 ? { givenDate: givenDateFilter } : {})
     },
     include: {
       payments: {
@@ -217,7 +286,7 @@ export async function listCreditCustomers(
     }
   });
 
-  const summaryMap = new Map<string, { customerName: string; phone: string; totalOutstanding: number; isOverdue: boolean }>();
+  const summaryMap = new Map<string, CreditCustomerSummary>();
   const now = new Date();
 
   for (const ledger of ledgers) {
@@ -227,6 +296,8 @@ export async function listCreditCustomers(
     if (outstanding <= 0) continue;
 
     const isEntryOverdue = new Date(ledger.dueDate) < now;
+    const givenTs = ledger.givenDate ? new Date(ledger.givenDate).getTime() : NaN;
+    const givenIso = !Number.isNaN(givenTs) ? new Date(givenTs).toISOString() : null;
 
     const existing = summaryMap.get(ledger.phone);
     if (existing) {
@@ -234,12 +305,19 @@ export async function listCreditCustomers(
       if (isEntryOverdue) {
         existing.isOverdue = true;
       }
+      if (givenIso !== null) {
+        const prevTs = existing.latestGivenDate ? Date.parse(existing.latestGivenDate) : NaN;
+        if (Number.isNaN(prevTs) || givenTs > prevTs) {
+          existing.latestGivenDate = givenIso;
+        }
+      }
     } else {
       summaryMap.set(ledger.phone, {
         customerName: ledger.customerName,
         phone: ledger.phone,
         totalOutstanding: outstanding,
-        isOverdue: isEntryOverdue
+        isOverdue: isEntryOverdue,
+        latestGivenDate: givenIso
       });
     }
   }
@@ -255,12 +333,7 @@ export async function listCreditCustomers(
     );
   }
 
-  // Sort: isOverdue first (true before false), then totalOutstanding desc
-  result.sort((a, b) => {
-    if (a.isOverdue && !b.isOverdue) return -1;
-    if (!a.isOverdue && b.isOverdue) return 1;
-    return b.totalOutstanding - a.totalOutstanding;
-  });
+  result = sortCreditSummaries(result, options?.sortBy ?? "default");
 
   if (options?.skip !== undefined && options?.take !== undefined) {
     const total = result.length;

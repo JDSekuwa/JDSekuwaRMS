@@ -26,6 +26,14 @@ export function PaginationControls({
   const startItem = (currentPage - 1) * limit + 1;
   const endItem = Math.min(currentPage * limit, totalItems);
 
+  const maxVisible = 5;
+  const startPage = Math.max(1, Math.min(currentPage - 2, totalPages - maxVisible + 1));
+  const endPage = Math.min(totalPages, startPage + maxVisible - 1);
+  const visiblePages = Array.from(
+    { length: endPage - startPage + 1 },
+    (_, i) => startPage + i
+  );
+
   return (
     <div className={cn("flex flex-col sm:flex-row items-center justify-between gap-4 py-3 px-4 rounded-card border border-border bg-card shadow-xs select-none", className)}>
       <div className="text-xs text-ink-muted">
@@ -52,31 +60,20 @@ export function PaginationControls({
           <ChevronLeft className="h-4 w-4" />
         </button>
 
-        {Array.from({ length: Math.min(5, totalPages) }, (_, i) => {
-          let pageNum = currentPage - 2 + i;
-          if (currentPage <= 2) pageNum = i + 1;
-          if (currentPage >= totalPages - 1) pageNum = totalPages - 4 + i;
-          
-          pageNum = Math.max(1, Math.min(totalPages, pageNum));
-          
-          const isUnique = i === 0 || pageNum > (currentPage <= 2 ? i : currentPage - 2 + i - 1);
-          if (pageNum > totalPages || !isUnique) return null;
-
-          return (
-            <button
-              key={pageNum}
-              onClick={() => onPageChange(pageNum)}
-              className={cn(
-                "h-7 w-7 rounded-control text-xs font-bold transition-all",
-                currentPage === pageNum
-                  ? "bg-primary text-white shadow-sm shadow-primary/15"
-                  : "border border-border bg-card text-ink hover:bg-surface-sunken"
-              )}
-            >
-              {pageNum}
-            </button>
-          );
-        })}
+        {visiblePages.map((pageNum) => (
+          <button
+            key={pageNum}
+            onClick={() => onPageChange(pageNum)}
+            className={cn(
+              "h-7 w-7 rounded-control text-xs font-bold transition-all",
+              currentPage === pageNum
+                ? "bg-primary text-white shadow-sm shadow-primary/15"
+                : "border border-border bg-card text-ink hover:bg-surface-sunken"
+            )}
+          >
+            {pageNum}
+          </button>
+        ))}
 
         <button
           onClick={() => onPageChange(currentPage + 1)}

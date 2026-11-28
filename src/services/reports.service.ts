@@ -1,8 +1,46 @@
 import { superuserPrisma } from "../lib/prisma";
-import { Role, TableOrderStatus, RoomStayStatus } from "../generated/prisma/client";
+import {
+  Prisma,
+  Role,
+  TableOrderStatus,
+  RoomStayStatus,
+  CreditSource,
+  CreditStatus,
+} from "../generated/prisma/client";
 import { ForbiddenError } from "../lib/errors";
 import { getCachedProfile } from "./auth.service";
 import { computeCostPerUnit } from "./inventory.service";
+
+/**
+ * Converts a Prisma Decimal, number, or string into integer paisa (1/100th unit)
+ * using string parsing to avoid floating-point multiplication drift.
+ */
+export function toPaisa(value: Prisma.Decimal | number | string | null | undefined): number {
+  if (value === null || value === undefined) return 0;
+  const raw = typeof value === "string" ? value.trim() : value.toString();
+  if (!raw || raw === "-" || raw === "+") return 0;
+
+  const neg = raw.startsWith("-");
+  const unsigned = neg || raw.startsWith("+") ? raw.slice(1) : raw;
+  const [wholePart = "0", fracPart = ""] = unsigned.split(".");
+  const whole = parseInt(wholePart || "0", 10);
+  const frac = parseInt((fracPart + "00").slice(0, 2), 10);
+
+  if (Number.isNaN(whole) || Number.isNaN(frac)) {
+    throw new Error(`Invalid decimal value: ${raw}`);
+  }
+
+  const total = whole * 100 + frac;
+  return neg ? (total === 0 ? 0 : -total) : total;
+}
+
+/**
+ * Converts integer paisa back to a 2-decimal currency number.
+ */
+export function fromPaisa(paisa: number): number {
+  const rounded = Math.round(paisa);
+  return rounded === 0 ? 0 : rounded / 100;
+}
 
 export interface DateRange {
   start: Date;
@@ -26,6 +64,8 @@ export interface SalesReportSummary {
   tableSales: number;
   roomSales: number;
   totalSales: number;
+  creditSales: number;
+  creditStillDue: number;
   purchaseExpenses: number;
   operationalExpenses: number;
   totalExpenses: number;
@@ -134,40 +174,78 @@ export async function getSalesReport(range: DateRange, userId: string): Promise<
   await assertAdminOrSuper(userId);
 
   const start = new Date(range.start);
-  start.setHours(0, 0, 0, 0);
   const end = new Date(range.end);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+    throw new Error("Invalid date range");
+  }
+  start.setHours(0, 0, 0, 0);
   end.setHours(23, 59, 59, 999);
+  if (start > end) {
+    throw new Error("startDate cannot be after endDate");
+  }
 
-  // 1. O(1) Batched Queries with lean field projections (no N+1 queries)
-  const [quickSales, tableOrders, roomStays, purchases] = await Promise.all([
-    superuserPrisma.quickSale.findMany({
-      where: { createdAt: { gte: start, lte: end } },
-      select: { createdAt: true, total: true }
-    }),
-    superuserPrisma.tableOrder.findMany({
-      where: {
-        status: TableOrderStatus.CLOSED,
-        updatedAt: { gte: start, lte: end }
-      },
-      select: { updatedAt: true, total: true }
-    }),
-    superuserPrisma.roomStay.findMany({
-      where: {
-        status: RoomStayStatus.CHECKED_OUT,
-        actualCheckOut: { gte: start, lte: end }
-      },
-      include: {
-        room: true,
-        orderItems: {
-          where: { isVoid: false }
+  // 1. Sequential queries inside a RepeatableRead transaction for a consistent snapshot
+  const {
+    quickSales,
+    tableOrders,
+    roomStays,
+    purchases,
+    periodCreditLedgers,
+  } = await superuserPrisma.$transaction(
+    async (tx) => {
+      const quickSales = await tx.quickSale.findMany({
+        where: { createdAt: { gte: start, lte: end } },
+        select: { createdAt: true, total: true }
+      });
+      const tableOrders = await tx.tableOrder.findMany({
+        where: {
+          status: TableOrderStatus.CLOSED,
+          updatedAt: { gte: start, lte: end }
+        },
+        select: { updatedAt: true, total: true }
+      });
+      const roomStays = await tx.roomStay.findMany({
+        where: {
+          status: RoomStayStatus.CHECKED_OUT,
+          actualCheckOut: { gte: start, lte: end }
+        },
+        include: {
+          room: true,
+          orderItems: {
+            where: { isVoid: false }
+          }
         }
-      }
-    }),
-    superuserPrisma.purchase.findMany({
-      where: { purchasedAt: { gte: start, lte: end } },
-      select: { purchasedAt: true, totalCost: true }
-    })
-  ]);
+      });
+      const purchases = await tx.purchase.findMany({
+        where: { purchasedAt: { gte: start, lte: end } },
+        select: { purchasedAt: true, totalCost: true }
+      });
+      const periodCreditLedgers = await tx.creditLedger.findMany({
+        where: {
+          source: {
+            in: [CreditSource.QUICK_SELL, CreditSource.TABLE_SALE, CreditSource.ROOM_STAY]
+          },
+          givenDate: { gte: start, lte: end }
+        },
+        select: {
+          amount: true,
+          status: true,
+          payments: {
+            select: { amount: true }
+          }
+        }
+      });
+
+      return {
+        quickSales,
+        tableOrders,
+        roomStays,
+        purchases,
+        periodCreditLedgers,
+      };
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead }
+  );
 
   // 2. Pre-populate daily buckets for every date in range
   const dailyMap = new Map<string, DailySalesMetric>();
@@ -253,12 +331,27 @@ export async function getSalesReport(range: DateRange, userId: string): Promise<
   const totalExpenses = totalPurchases + totalOperational;
   const netProfit = grandTotal - totalExpenses;
 
+  let creditSalesPaisa = 0;
+  let creditStillDuePaisa = 0;
+
+  for (const ledger of periodCreditLedgers) {
+    const amountPaisa = toPaisa(ledger.amount);
+    creditSalesPaisa += amountPaisa;
+
+    if (ledger.status === CreditStatus.PENDING || ledger.status === CreditStatus.PARTIAL) {
+      const paidPaisa = ledger.payments.reduce((sum, p) => sum + toPaisa(p.amount), 0);
+      creditStillDuePaisa += Math.max(0, amountPaisa - paidPaisa);
+    }
+  }
+
   return {
     summary: {
       quickSales: totalQuick,
       tableSales: totalTable,
       roomSales: totalRoom,
       totalSales: grandTotal,
+      creditSales: fromPaisa(creditSalesPaisa),
+      creditStillDue: fromPaisa(creditStillDuePaisa),
       purchaseExpenses: totalPurchases,
       operationalExpenses: totalOperational,
       totalExpenses,

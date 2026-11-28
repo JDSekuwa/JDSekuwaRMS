@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { useAuth } from "@/lib/auth-context";
 import { PageHeader } from "@/components/ui/page-header";
@@ -8,15 +8,18 @@ import { DataTable } from "@/components/ui/data-table";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Modal } from "@/components/ui/modal-sheet";
 import { PaginationControls } from "@/components/ui/pagination-controls";
+import { DateRangeFilter } from "@/components/ui/date-range-filter";
 import { CustomerCreditSyncWidget } from "@/components/ui/customer-credit-sync";
-import { CreditCard, History, Plus, Scale, Loader2, AlertCircle, Trash2, ShoppingCart, Utensils, Bed } from "lucide-react";
+import { CreditCard, History, Plus, Scale, Loader2, AlertCircle, Trash2, ShoppingCart, Utensils, Bed, ArrowUpDown } from "lucide-react";
 import { cn } from "@/lib/utils";
+import type { CreditCustomerSortBy } from "@/services/credit.service";
 
 interface CustomerSummary {
   customerName: string;
   phone: string;
   totalOutstanding: number;
   isOverdue: boolean;
+  latestGivenDate: string | null;
 }
 
 interface PaymentRecord {
@@ -46,10 +49,14 @@ export default function CreditPage() {
   const [selectedPhone, setSelectedPhone] = useState<string | null>(null);
   const [selectedCustomerName, setSelectedCustomerName] = useState<string>("");
 
-  // Pagination & Search state
+  // Pagination, Search, Date Range & Sort state
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(10);
   const [searchQuery, setSearchQuery] = useState("");
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
+  const [sortBy, setSortBy] = useState<CreditCustomerSortBy>("default");
+  const [passbookSortOrder, setPassbookSortOrder] = useState<"asc" | "desc">("asc");
 
   // Payment modal parameters
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
@@ -72,13 +79,24 @@ export default function CreditPage() {
   const [openingError, setOpeningError] = useState<string | null>(null);
 
   // 1. Fetch outstanding credit customer summaries list
+  const hasInvalidDateRange = Boolean(startDate && endDate && startDate > endDate);
   const { data: paginatedData, isLoading: isCustLoading } = useQuery<{ data: CustomerSummary[]; pagination: any }>({
-    queryKey: ["credit-customers", page, limit, searchQuery],
+    queryKey: ["credit-customers", page, limit, searchQuery, sortBy, startDate, endDate],
     queryFn: async () => {
-      const res = await fetch(`/api/credit/customers?page=${page}&limit=${limit}&search=${encodeURIComponent(searchQuery)}`);
+      const params = new URLSearchParams({
+        page: String(page),
+        limit: String(limit),
+        search: searchQuery,
+        sortBy,
+      });
+      if (startDate) params.set("startDate", startDate);
+      if (endDate) params.set("endDate", endDate);
+
+      const res = await fetch(`/api/credit/customers?${params.toString()}`);
       if (!res.ok) throw new Error("Failed to load credit customer summaries");
       return res.json();
     },
+    enabled: !hasInvalidDateRange,
     placeholderData: keepPreviousData,
   });
   const customers = paginatedData?.data || [];
@@ -94,6 +112,26 @@ export default function CreditPage() {
     },
     enabled: !!selectedPhone
   });
+
+  // Non-mutating passbook sort (default: "asc" = Oldest First / FIFO)
+  const sortedPassbook = useMemo(() => {
+    const parseTs = (value: string | null | undefined): number | null => {
+      if (!value) return null;
+      const ts = Date.parse(value);
+      return Number.isNaN(ts) ? null : ts;
+    };
+
+    return [...passbook].sort((a, b) => {
+      const tsA = parseTs(a.givenDate);
+      const tsB = parseTs(b.givenDate);
+      if (tsA === null && tsB !== null) return 1;
+      if (tsA !== null && tsB === null) return -1;
+      if (tsA !== null && tsB !== null && tsA !== tsB) {
+        return passbookSortOrder === "desc" ? tsB - tsA : tsA - tsB;
+      }
+      return a.id.localeCompare(b.id);
+    });
+  }, [passbook, passbookSortOrder]);
 
   // 3. Mutation: Record credit payment
   const paymentMutation = useMutation({
@@ -283,6 +321,15 @@ export default function CreditPage() {
     { key: "customerName", label: "Customer Name", sortable: true },
     { key: "phone", label: "Phone Number" },
     {
+      key: "latestGivenDate",
+      label: "Last Credit",
+      render: (val: string | null) => {
+        if (!val) return "—";
+        const d = new Date(val);
+        return Number.isNaN(d.getTime()) ? "—" : d.toLocaleDateString();
+      }
+    },
+    {
       key: "totalOutstanding",
       label: "Outstanding Due",
       align: "right" as const,
@@ -343,6 +390,19 @@ export default function CreditPage() {
                   className="rounded-control border border-border bg-surface-sunken/45 px-2.5 py-1 text-xs text-ink placeholder-ink-muted/60 outline-none focus:border-primary focus:bg-card transition-all w-full sm:w-40"
                 />
                 <select
+                  aria-label="Sort credit customers"
+                  value={sortBy}
+                  onChange={(e) => {
+                    setSortBy(e.target.value as CreditCustomerSortBy);
+                    setPage(1);
+                  }}
+                  className="rounded-control border border-border bg-card text-ink font-semibold px-2 py-0.5 text-xs outline-none focus:border-primary cursor-pointer"
+                >
+                  <option value="default">Sort: Priority</option>
+                  <option value="date_desc">Date: Newest</option>
+                  <option value="date_asc">Date: Oldest</option>
+                </select>
+                <select
                   value={limit}
                   onChange={(e) => {
                     setLimit(parseInt(e.target.value, 10));
@@ -356,6 +416,27 @@ export default function CreditPage() {
                 </select>
               </div>
             </div>
+
+            {/* Date range filter bar */}
+            <DateRangeFilter
+              className="pb-1"
+              label="Credit Date:"
+              startDate={startDate}
+              endDate={endDate}
+              onStartDateChange={(val) => {
+                setStartDate(val);
+                setPage(1);
+              }}
+              onEndDateChange={(val) => {
+                setEndDate(val);
+                setPage(1);
+              }}
+              onClear={() => {
+                setStartDate("");
+                setEndDate("");
+                setPage(1);
+              }}
+            />
             {isCustLoading ? (
               <div className="flex justify-center py-12">
                 <Loader2 className="h-8 w-8 animate-spin text-primary" />
@@ -399,15 +480,25 @@ export default function CreditPage() {
                       <h3 className="font-bold text-ink text-sm">{selectedCustomerName}</h3>
                       <p className="text-xs text-ink-muted mt-0.5 font-mono">{selectedPhone}</p>
                     </div>
-                    <button
-                      onClick={() => {
-                        setSelectedPhone(null);
-                        setSelectedCustomerName("");
-                      }}
-                      className="text-xs text-primary font-bold hover:underline"
-                    >
-                      Deselect
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setPassbookSortOrder((prev) => (prev === "asc" ? "desc" : "asc"))}
+                        className="flex items-center gap-1 px-2.5 py-1 bg-surface-sunken hover:bg-surface-sunken/80 text-ink text-[11px] font-semibold rounded-control border border-border transition-colors"
+                      >
+                        <ArrowUpDown className="h-3 w-3" />
+                        <span>{passbookSortOrder === "desc" ? "Newest First" : "Oldest First"}</span>
+                      </button>
+                      <button
+                        onClick={() => {
+                          setSelectedPhone(null);
+                          setSelectedCustomerName("");
+                        }}
+                        className="text-xs text-primary font-bold hover:underline"
+                      >
+                        Deselect
+                      </button>
+                    </div>
                   </div>
 
                   {/* Customer Multi-Section Accumulated Credit Widget */}
@@ -455,7 +546,7 @@ export default function CreditPage() {
                     </div>
                   ) : (
                     <div className="space-y-4 overflow-y-auto max-h-[380px] pr-1 scrollbar-thin">
-                      {passbook.map((ledger) => {
+                      {sortedPassbook.map((ledger) => {
                         const totalPaid = ledger.payments.reduce((sum, p) => sum + Number(p.amount), 0);
                         const outstanding = Number(ledger.amount) - totalPaid;
                         const isUnsettled = ledger.status !== "PAID" && ledger.status !== "WRITTEN_OFF";

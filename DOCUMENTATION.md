@@ -502,3 +502,68 @@ To enable silent thermal printing of KOTs and sales receipts on local cash regis
 
 
 
+
+---
+
+## Reusable `MenuItemPicker` & Table Sales Item Search
+
+### Context & Implementation
+- **Shared Menu Picker Component ([src/components/pos/menu-item-picker.tsx](file:///mnt/Disk2/Sameer/JDSekuwaRMS/src/components/pos/menu-item-picker.tsx))**:
+  - Extracted a reusable `MenuItemPicker` component encapsulating category pill tabs, case-insensitive name search with a clear button, empty-state messaging, visual menu item cards with cart quantity badges, and optional pagination (`itemsPerPage`).
+  - Separates menu browsing/filtering concerns from page-level order, table, and POS checkout state.
+- **Table Sales Search & Reuse ([src/app/(app)/tables/page.tsx](file:///mnt/Disk2/Sameer/JDSekuwaRMS/src/app/(app)/tables/page.tsx))**:
+  - Replaced the inline category filter and duplicated menu grid inside the **"Add Items to Table"** modal with `<MenuItemPicker compact ... />`, adding instant menu item search and resetting filter state when the modal closes.
+- **POS Checkout Reuse ([src/app/(app)/pos/page.tsx](file:///mnt/Disk2/Sameer/JDSekuwaRMS/src/app/(app)/pos/page.tsx))**:
+  - Replaced the duplicated category tabs, search bar, pagination logic, and menu card grid with `<MenuItemPicker itemsPerPage={9} allLabel="All Items" ... />`.
+
+---
+
+## Credit Accounts Sort by Date (Outstanding Accounts & Passbook)
+
+### Context & Implementation
+- **Backend Sorting & Aggregation ([src/services/credit.service.ts](file:///mnt/Disk2/Sameer/JDSekuwaRMS/src/services/credit.service.ts))**:
+  - Extended `CreditCustomerSummary` with `latestGivenDate: string | null`, computed inside the existing `listCreditCustomers()` aggregation loop without extra DB queries.
+  - Extracted `sortCreditSummaries(items, sortBy)` supporting `"default"` (overdue first, highest outstanding), `"date_desc"` (newest first), and `"date_asc"` (oldest first), with null/invalid dates placed last and deterministic `customerName` + `phone` tie-breakers. Sorting is applied after search filtering and before pagination.
+- **API Validation ([src/app/api/credit/customers/route.ts](file:///mnt/Disk2/Sameer/JDSekuwaRMS/src/app/api/credit/customers/route.ts))**:
+  - Validated `sortBy` query parameter via `zod` (`default | date_desc | date_asc`), returning `400` on invalid values.
+- **Credit Ledger UI ([src/app/(app)/credit/page.tsx](file:///mnt/Disk2/Sameer/JDSekuwaRMS/src/app/%28app%29/credit/page.tsx))**:
+  - Added a **Last Credit** column and a Sort dropdown (`Sort: Priority`, `Date: Newest`, `Date: Oldest`) to **Outstanding Accounts**, resetting pagination to page 1 on change.
+  - Added an **Oldest First / Newest First** toggle to the **Customer Passbook** using a non-mutating `useMemo` sort (preserving FIFO `Oldest First` as default).
+- **Tests ([src/services/credit.test.ts](file:///mnt/Disk2/Sameer/JDSekuwaRMS/src/services/credit.test.ts))**:
+  - Added unit and integration tests covering `date_desc`, `date_asc`, `default`, equal-date tie-breakers, null dates, empty results, `search + sortBy`, and global sorting before pagination.
+
+---
+
+## Credit Date-Range Filter & Pagination Controls Fix
+
+### Context & Implementation
+- **Pagination Window Bug Fix ([src/components/ui/pagination-controls.tsx](file:///mnt/Disk2/Sameer/JDSekuwaRMS/src/components/ui/pagination-controls.tsx))**:
+  - Fixed a bug in `PaginationControls` where `totalPages <= 4` and `currentPage >= totalPages - 1` caused `pageNum = totalPages - 4 + i` to underflow and `isUnique` to filter out pages `2..4` (rendering only `<< < 1 > >>`). Replaced with a standard sliding window `[startPage .. endPage]` (`maxVisible = 5`).
+- **Credit Date-Range Filter**:
+  - **Service ([src/services/credit.service.ts](file:///mnt/Disk2/Sameer/JDSekuwaRMS/src/services/credit.service.ts)):** Added optional `startDate` and `endDate` filters on `creditLedger.givenDate` (`00:00:00.000` to `23:59:59.999`) inside `listCreditCustomers()`.
+  - **API ([src/app/api/credit/customers/route.ts](file:///mnt/Disk2/Sameer/JDSekuwaRMS/src/app/api/credit/customers/route.ts)):** Validated `startDate` and `endDate` (`YYYY-MM-DD`, `startDate <= endDate`) with `zod`.
+  - **UI ([src/app/(app)/credit/page.tsx](file:///mnt/Disk2/Sameer/JDSekuwaRMS/src/app/%28app%29/credit/page.tsx)):** Added **Credit Date** `from` / `to` date inputs with a `Clear` button and inline range validation, resetting `page` to `1` on change.
+
+---
+
+## Sales Performance Credit Visibility (`Sales on Credit` & `Credit Still Due`)
+
+### Context & Implementation
+- **Backend ([src/services/reports.service.ts](file:///mnt/Disk2/Sameer/JDSekuwaRMS/src/services/reports.service.ts))**:
+  - Extended `SalesReportSummary` with `creditSales` (sales-origin `CreditLedger` entries for `QUICK_SELL`, `TABLE_SALE`, `ROOM_STAY` within `[start, end]`) and `creditStillDue` (total unpaid balance across all active `PENDING` / `PARTIAL` `CreditLedger` entries).
+  - Kept `DailySalesMetric` and existing gross sales / expense / net profit calculations unchanged.
+  - Executed the 7 report queries sequentially inside a `RepeatableRead` `$transaction` for a consistent MVCC snapshot, and added string-safe `toPaisa` / `fromPaisa` helpers for exact decimal arithmetic.
+- **Frontend ([src/components/reports/monthly-sales-report.tsx](file:///mnt/Disk2/Sameer/JDSekuwaRMS/src/components/reports/monthly-sales-report.tsx))**:
+  - Added a **"Sales on Credit"** `StatCard` (showing credit % of `totalSales` and `Credit Still Due (All Periods)`).
+  - Added two rows to the **Revenue & Expense Accounting Breakdown** table: **Sales on Credit (`REV-CREDIT`)** and **Credit Still Due (All Periods) (`REC-OUT`)** with an explanatory tooltip.
+  - Kept the **Day-by-Day Sales & Expense Ledger** unchanged.
+- **Tests ([src/services/reports.test.ts](file:///mnt/Disk2/Sameer/JDSekuwaRMS/src/services/reports.test.ts))**:
+  - Added unit tests for `toPaisa`/`fromPaisa` (negative, zero, boundary, and large `Prisma.Decimal` values) and integration tests for `creditSales`, `creditStillDue`, `WRITTEN_OFF`, `OPENING_BALANCE`, historical balances, and invalid date ranges.
+
+---
+
+## Correction: Period-Scoped `Credit Still Due` in Sales Performance
+
+- Updated `getSalesReport()` in [`src/services/reports.service.ts`](file:///mnt/Disk2/Sameer/JDSekuwaRMS/src/services/reports.service.ts) to scope `creditStillDue` strictly to credit sales originating within `[start, end]` (`QUICK_SELL`, `TABLE_SALE`, `ROOM_STAY`), subtracting all payments received against those entries (including payments made after `end`) and reducing total queries from 7 to 5.
+- Updated [`src/components/reports/monthly-sales-report.tsx`](file:///mnt/Disk2/Sameer/JDSekuwaRMS/src/components/reports/monthly-sales-report.tsx) to remove `"(All Periods)"` and update the `Credit Still Due` tooltip to explain it represents unpaid credit originating within the selected report period.
+- Updated [`src/services/reports.test.ts`](file:///mnt/Disk2/Sameer/JDSekuwaRMS/src/services/reports.test.ts) to assert historical and `OPENING_BALANCE` exclusion from both `creditSales` and `creditStillDue`, plus post-period payment deduction.

@@ -5,11 +5,11 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/lib/auth-context";
 import { useQzTray } from "@/hooks/use-qz-tray";
 import { PageHeader } from "@/components/ui/page-header";
-import { getMenuItemImage } from "@/lib/menu-images";
+import { MenuItemPicker } from "@/components/pos/menu-item-picker";
 import { Modal } from "@/components/ui/modal-sheet";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { CustomerCreditSyncWidget } from "@/components/ui/customer-credit-sync";
-import { Plus, Minus, Trash2, ShoppingCart, Loader2, Printer, XCircle, AlertTriangle, Search } from "lucide-react";
+import { Plus, Minus, Trash2, ShoppingCart, Loader2, Printer, XCircle, AlertTriangle } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface Category {
@@ -67,15 +67,12 @@ export default function PosPage() {
   const isAdmin = role === "ADMIN" || role === "SUPER_ADMIN";
 
   // POS State Parameters
-  const [selectedCatId, setSelectedCatId] = useState<string>("ALL");
   const [cart, setCart] = useState<CartItem[]>([]);
   const [paymentType, setPaymentType] = useState<"CASH" | "CARD" | "CREDIT">("CASH");
   const [discount, setDiscount] = useState<number>(0);
   const [customerName, setCustomerName] = useState("");
   const [phone, setPhone] = useState("");
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [currentPage, setCurrentPage] = useState(1);
 
   // Receipt Modal State
   const [receiptSaleId, setReceiptSaleId] = useState<string | null>(null);
@@ -306,18 +303,6 @@ export default function PosPage() {
   const categories = menuData?.categories || [];
   const menuItems = menuData?.menuItems || [];
 
-  // Filter items by category tab selection AND search query
-  const filteredItems = menuItems.filter((item) => {
-    const matchesCategory = selectedCatId === "ALL" || item.categoryId === selectedCatId;
-    const matchesSearch = item.name.toLowerCase().includes(searchQuery.toLowerCase());
-    return matchesCategory && matchesSearch;
-  });
-
-  const itemsPerPage = 9;
-  const totalPages = Math.ceil(filteredItems.length / itemsPerPage);
-  const startIndex = (currentPage - 1) * itemsPerPage;
-  const paginatedItems = filteredItems.slice(startIndex, startIndex + itemsPerPage);
-
   return (
     <div className="space-y-6">
       <PageHeader
@@ -332,160 +317,16 @@ export default function PosPage() {
       ) : (
         <div className="flex flex-col gap-6 lg:flex-row">
           
-          {/* LEFT: Category Tabs and Items Grid */}
-          <div className="flex-1 space-y-4">
-            
-            {/* Category tabs scroll */}
-            <div className="flex gap-2 overflow-x-auto pb-2 border-b border-border scrollbar-none">
-              <button
-                onClick={() => { setSelectedCatId("ALL"); setCurrentPage(1); }}
-                className={cn(
-                  "px-4 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors select-none",
-                  selectedCatId === "ALL"
-                    ? "bg-primary text-white"
-                    : "bg-surface-sunken text-ink-muted hover:bg-border"
-                )}
-              >
-                All Items
-              </button>
-              {categories.map((cat) => (
-                <button
-                  key={cat.id}
-                  onClick={() => { setSelectedCatId(cat.id); setCurrentPage(1); }}
-                  className={cn(
-                    "px-4 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors select-none",
-                    selectedCatId === cat.id
-                      ? "bg-primary text-white"
-                      : "bg-surface-sunken text-ink-muted hover:bg-border"
-                  )}
-                >
-                  {cat.name}
-                </button>
-              ))}
-            </div>
-
-            {/* Search Input Bar */}
-            <div className="relative">
-              <input
-                type="text"
-                placeholder="Search menu items..."
-                value={searchQuery}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  setCurrentPage(1);
-                }}
-                className="w-full rounded-control border border-border px-3.5 py-2 pl-9 text-xs text-ink bg-white outline-none focus:border-primary placeholder:text-ink-muted/50"
-              />
-              <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-ink-muted/50" />
-            </div>
-
-            {/* Menu Items Grid */}
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
-              {paginatedItems.map((item) => {
-                const inCart = cart.find((i) => i.menuItemId === item.id);
-                const categoryObj = categories.find((c) => c.id === item.categoryId);
-                const categoryName = categoryObj ? categoryObj.name : "";
-                const imageUrl = item.imageUrl || getMenuItemImage(item.name, categoryName);
-
-                return (
-                  <div
-                    key={item.id}
-                    onClick={() => handleAddToCart(item)}
-                    className={cn(
-                      "group rounded-card border overflow-hidden bg-card hover:shadow-lg cursor-pointer flex flex-col justify-between h-[190px] transition-all duration-300 relative select-none transform active:scale-[0.98]",
-                      inCart
-                        ? "border-primary ring-1 ring-primary/20 shadow-sm"
-                        : "border-border hover:border-border-hover"
-                    )}
-                  >
-                    {/* Visual Card Image Header */}
-                    <div className="h-[105px] w-full relative overflow-hidden bg-surface-sunken">
-                      <img
-                        src={imageUrl}
-                        alt={item.name}
-                        className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-500"
-                        loading="lazy"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/10 to-transparent" />
-                      {categoryName && (
-                        <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-black/60 backdrop-blur-xs text-[8px] font-black text-white uppercase tracking-wider select-none">
-                          {categoryName}
-                        </span>
-                      )}
-                      
-                      {/* Floating Indicator Bubble */}
-                      {inCart && (
-                        <div className="absolute top-2.5 right-2.5 h-5 w-5 rounded-full bg-primary text-white flex items-center justify-center text-[10px] font-black shadow-sm animate-scale-up">
-                          {inCart.qty}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Details Info Footer */}
-                    <div className="p-3.5 flex-1 flex flex-col justify-between">
-                      <h4 className="font-extrabold text-ink text-xs line-clamp-1 leading-tight group-hover:text-primary transition-colors duration-200" title={item.name}>
-                        {item.name}
-                      </h4>
-                      <div className="flex items-center justify-between mt-2 select-none">
-                        <span className="text-xs font-black text-ink font-mono tabular-nums">
-                          Rs. {Number(item.price).toFixed(0)}
-                        </span>
-                        
-                        <span className={cn(
-                          "h-6 px-2.5 rounded-control flex items-center gap-1 text-[10px] font-black shrink-0 transition-colors duration-200",
-                          inCart
-                            ? "bg-primary text-white"
-                            : "bg-primary/10 text-primary group-hover:bg-primary group-hover:text-white"
-                        )}>
-                          <Plus className="h-3 w-3 shrink-0" />
-                          <span>Add</span>
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Pagination Controls */}
-            {totalPages > 1 && (
-              <div className="flex items-center justify-between border-t border-border pt-4 select-none">
-                <span className="text-[10px] font-bold text-ink-muted">
-                  Showing {startIndex + 1}-{Math.min(startIndex + itemsPerPage, filteredItems.length)} of {filteredItems.length} items
-                </span>
-                <div className="flex items-center gap-1">
-                  <button
-                    onClick={() => setCurrentPage(Math.max(1, currentPage - 1))}
-                    disabled={currentPage === 1}
-                    className="px-2.5 py-1 rounded-control bg-surface-sunken border border-border text-[10px] font-bold text-ink hover:bg-border disabled:opacity-50 transition-colors disabled:cursor-not-allowed"
-                  >
-                    Previous
-                  </button>
-                  {Array.from({ length: totalPages }, (_, idx) => idx + 1).map((p) => (
-                    <button
-                      key={p}
-                      onClick={() => setCurrentPage(p)}
-                      className={cn(
-                        "h-6 w-6 rounded-control text-[10px] font-bold transition-colors",
-                        currentPage === p
-                          ? "bg-primary text-white font-black"
-                          : "bg-surface-sunken border border-border text-ink hover:bg-border"
-                      )}
-                    >
-                      {p}
-                    </button>
-                  ))}
-                  <button
-                    onClick={() => setCurrentPage(Math.min(totalPages, currentPage + 1))}
-                    disabled={currentPage === totalPages}
-                    className="px-2.5 py-1 rounded-control bg-surface-sunken border border-border text-[10px] font-bold text-ink hover:bg-border disabled:opacity-50 transition-colors disabled:cursor-not-allowed"
-                  >
-                    Next
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
+          {/* LEFT: Category Tabs, Search & Items Grid */}
+          <MenuItemPicker
+            className="flex-1"
+            categories={categories}
+            menuItems={menuItems}
+            onSelectItem={handleAddToCart}
+            getCartQty={(id) => cart.find((i) => i.menuItemId === id)?.qty ?? 0}
+            itemsPerPage={9}
+            allLabel="All Items"
+          />
 
           {/* RIGHT: Active Order Cart Column */}
           <div className="w-full lg:w-[360px] rounded-card border border-border bg-card p-5 flex flex-col h-[650px] shadow-sm shrink-0">
