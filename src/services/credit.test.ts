@@ -3,6 +3,7 @@ import { describe, it, expect, beforeAll, afterEach } from "vitest";
 import { prisma, superuserPrisma } from "../lib/prisma";
 import {
   listCreditCustomers,
+  sortCreditSummaries,
   getCustomerLedger,
   recordPayment,
   writeOff,
@@ -224,6 +225,98 @@ describe("Credit Ledger Service Integration Tests (Stage B-5)", () => {
 
     const lookup = await getCustomerCreditLookup(testPhone);
     expect(lookup.totalOutstanding).toBe(1500.00); // 3000 total - 1500 paid
+  });
+
+  it("should sort customer summaries deterministically across date_desc, date_asc, default, equal dates, null dates, and empty arrays", () => {
+    expect(sortCreditSummaries([], "date_desc")).toEqual([]);
+
+    const sample: CreditCustomerSummary[] = [
+      { customerName: "Zara", phone: "9800000001", totalOutstanding: 500, isOverdue: false, latestGivenDate: "2026-11-10T10:00:00.000Z" },
+      { customerName: "Aarav", phone: "9800000002", totalOutstanding: 200, isOverdue: false, latestGivenDate: "2026-11-10T10:00:00.000Z" },
+      { customerName: "Bikash", phone: "9800000003", totalOutstanding: 100, isOverdue: true, latestGivenDate: "2026-11-01T10:00:00.000Z" },
+      { customerName: "NullDate", phone: "9800000004", totalOutstanding: 900, isOverdue: false, latestGivenDate: null }
+    ];
+
+    // Default: overdue first, then highest outstanding
+    const defaultSorted = sortCreditSummaries(sample, "default");
+    expect(defaultSorted.map((c) => c.customerName)).toEqual(["Bikash", "NullDate", "Zara", "Aarav"]);
+
+    // Newest first: equal dates tie-break by customerName asc, nulls last
+    const descSorted = sortCreditSummaries(sample, "date_desc");
+    expect(descSorted.map((c) => c.customerName)).toEqual(["Aarav", "Zara", "Bikash", "NullDate"]);
+
+    // Oldest first: equal dates tie-break by customerName asc, nulls last
+    const ascSorted = sortCreditSummaries(sample, "date_asc");
+    expect(ascSorted.map((c) => c.customerName)).toEqual(["Bikash", "Aarav", "Zara", "NullDate"]);
+  });
+
+  it("should support search + sortBy and global sorting before pagination in listCreditCustomers", async () => {
+    const phones = ["9998887701", "9998887702", "9998887703"];
+    try {
+      await superuserPrisma.creditLedger.createMany({
+        data: [
+          {
+            customerName: "SortTest Alpha",
+            phone: phones[0],
+            source: CreditSource.QUICK_SELL,
+            sourceId: "00000000-0000-0000-0000-000000000031",
+            amount: 100,
+            givenDate: new Date("2026-11-01T10:00:00.000Z"),
+            dueDate: new Date(Date.now() + 10 * 24 * 60 * 60 * 1000),
+            status: CreditStatus.PENDING
+          },
+          {
+            customerName: "SortTest Beta",
+            phone: phones[1],
+            source: CreditSource.QUICK_SELL,
+            sourceId: "00000000-0000-0000-0000-000000000032",
+            amount: 300,
+            givenDate: new Date("2026-11-15T10:00:00.000Z"),
+            dueDate: new Date(Date.now() + 10 * 24 * 60 * 60 * 1000),
+            status: CreditStatus.PENDING
+          },
+          {
+            customerName: "SortTest Gamma",
+            phone: phones[2],
+            source: CreditSource.QUICK_SELL,
+            sourceId: "00000000-0000-0000-0000-000000000033",
+            amount: 200,
+            givenDate: new Date("2026-11-10T10:00:00.000Z"),
+            dueDate: new Date(Date.now() + 10 * 24 * 60 * 60 * 1000),
+            status: CreditStatus.PENDING
+          }
+        ]
+      });
+
+      const page1 = await listCreditCustomers({
+        search: "SortTest",
+        sortBy: "date_desc",
+        skip: 0,
+        take: 2
+      }) as { data: CreditCustomerSummary[]; total: number };
+      const page2 = await listCreditCustomers({
+        search: "SortTest",
+        sortBy: "date_desc",
+        skip: 2,
+        take: 2
+      }) as { data: CreditCustomerSummary[]; total: number };
+
+      expect(page1.total).toBe(3);
+      expect(page1.data.map((c) => c.customerName)).toEqual(["SortTest Beta", "SortTest Gamma"]);
+      expect(page2.data.map((c) => c.customerName)).toEqual(["SortTest Alpha"]);
+
+      // Date range filter: only 2026-11-05 to 2026-11-12 should match SortTest Gamma
+      const dateFiltered = await listCreditCustomers({
+        search: "SortTest",
+        startDate: new Date("2026-11-05"),
+        endDate: new Date("2026-11-12")
+      }) as CreditCustomerSummary[];
+      expect(dateFiltered.map((c) => c.customerName)).toEqual(["SortTest Gamma"]);
+    } finally {
+      await superuserPrisma.creditLedger.deleteMany({
+        where: { phone: { in: phones } }
+      });
+    }
   });
 });
 

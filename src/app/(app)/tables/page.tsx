@@ -5,7 +5,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { createBrowserClient } from "@supabase/ssr";
 import { useAuth } from "@/lib/auth-context";
 import { useQzTray } from "@/hooks/use-qz-tray";
-import { getMenuItemImage } from "@/lib/menu-images";
+import { MenuItemPicker } from "@/components/pos/menu-item-picker";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { TableOrderHistory } from "@/components/tables/table-order-history";
@@ -150,7 +150,6 @@ export default function TablesPage() {
   // Operational details states
   const [guestTag, setGuestTag] = useState("");
   const [tempCart, setTempCart] = useState<CartItem[]>([]);
-  const [selectedCatId, setSelectedCatId] = useState<string>("ALL");
   const [targetTableId, setTargetTableId] = useState<string>("");
   const [paymentType, setPaymentType] = useState<"CASH" | "CARD" | "CREDIT">("CASH");
   const [discount, setDiscount] = useState<number>(0);
@@ -693,11 +692,6 @@ export default function TablesPage() {
   const tableOccupancyPercent = totalTablesCount > 0 ? Math.round((occupiedTables / totalTablesCount) * 100) : 0;
   const tableReservedPercent = totalTablesCount > 0 ? Math.round((reservedTables / totalTablesCount) * 100) : 0;
   const tableVacantPercent = totalTablesCount > 0 ? Math.round((vacantTables / totalTablesCount) * 100) : 0;
-
-  const filteredMenuItems = menuData?.menuItems.filter(item => {
-    if (selectedCatId === "ALL") return true;
-    return item.categoryId === selectedCatId;
-  }) || [];
 
   return (
     <div className="space-y-6">
@@ -1519,101 +1513,15 @@ export default function TablesPage() {
       >
         <div className="flex flex-col md:flex-row gap-5 h-full max-h-[60vh]">
           {/* Menu selection side */}
-          <div className="flex-1 overflow-y-auto space-y-4 pr-1 scrollbar-thin">
-            <div className="flex gap-1.5 overflow-x-auto pb-1.5 border-b border-border scrollbar-none select-none">
-              <button
-                onClick={() => setSelectedCatId("ALL")}
-                className={cn(
-                  "px-3 py-1.5 rounded-full text-[10px] font-extrabold tracking-wide uppercase whitespace-nowrap transition-colors",
-                  selectedCatId === "ALL"
-                    ? "bg-primary text-white"
-                    : "bg-surface-sunken text-ink-muted hover:bg-border"
-                )}
-              >
-                All
-              </button>
-              {menuData?.categories.map((cat) => (
-                <button
-                  key={cat.id}
-                  onClick={() => setSelectedCatId(cat.id)}
-                  className={cn(
-                    "px-3 py-1.5 rounded-full text-[10px] font-extrabold tracking-wide uppercase whitespace-nowrap transition-colors",
-                    selectedCatId === cat.id
-                      ? "bg-primary text-white"
-                      : "bg-surface-sunken text-ink-muted hover:bg-border"
-                  )}
-                >
-                  {cat.name}
-                </button>
-              ))}
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-              {filteredMenuItems.map((item) => {
-                const inCart = tempCart.find((i) => i.menuItemId === item.id);
-                const categoryObj = menuData?.categories.find((c) => c.id === item.categoryId);
-                const categoryName = categoryObj ? categoryObj.name : "";
-                const imageUrl = item.imageUrl || getMenuItemImage(item.name, categoryName);
-
-                return (
-                  <div
-                    key={item.id}
-                    onClick={() => handleAddToCart(item)}
-                    className={cn(
-                      "group rounded-card border overflow-hidden bg-card hover:shadow-lg cursor-pointer flex flex-col justify-between h-[180px] transition-all duration-300 relative select-none transform active:scale-[0.98]",
-                      inCart
-                        ? "border-primary ring-1 ring-primary/20 shadow-sm"
-                        : "border-border hover:border-border-hover"
-                    )}
-                  >
-                    {/* Visual Card Image Header */}
-                    <div className="h-[95px] w-full relative overflow-hidden bg-surface-sunken">
-                      <img
-                        src={imageUrl}
-                        alt={item.name}
-                        className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-500"
-                        loading="lazy"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/10 to-transparent" />
-                      {categoryName && (
-                        <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-black/60 backdrop-blur-xs text-[8px] font-black text-white uppercase tracking-wider select-none">
-                          {categoryName}
-                        </span>
-                      )}
-
-                      {/* Floating Indicator Bubble */}
-                      {inCart && (
-                        <div className="absolute top-2.5 right-2.5 h-5 w-5 rounded-full bg-primary text-white flex items-center justify-center text-[10px] font-black shadow-sm animate-scale-up">
-                          {inCart.qty}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Details Info Footer */}
-                    <div className="p-3 flex-1 flex flex-col justify-between">
-                      <h5 className="font-extrabold text-ink text-xs line-clamp-1 leading-tight group-hover:text-primary transition-colors duration-200" title={item.name}>
-                        {item.name}
-                      </h5>
-                      <div className="flex items-center justify-between mt-2 select-none">
-                        <span className="text-[11px] font-black text-ink font-mono tabular-nums">
-                          Rs. {Number(item.price).toFixed(0)}
-                        </span>
-
-                        <span className={cn(
-                          "h-5 px-2 rounded-control flex items-center gap-1 text-[9px] font-black shrink-0 transition-colors duration-200",
-                          inCart
-                            ? "bg-primary text-white"
-                            : "bg-primary/10 text-primary group-hover:bg-primary group-hover:text-white"
-                        )}>
-                          <Plus className="h-2.5 w-2.5 shrink-0" />
-                          <span>Add</span>
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+          <div className="flex-1 overflow-y-auto pr-1 scrollbar-thin">
+            <MenuItemPicker
+              key={addItemsModalOpen ? "open" : "closed"}
+              categories={menuData?.categories || []}
+              menuItems={menuData?.menuItems || []}
+              onSelectItem={handleAddToCart}
+              getCartQty={(id) => tempCart.find((i) => i.menuItemId === id)?.qty ?? 0}
+              compact
+            />
           </div>
 
           {/* Pending Addition Cart side */}

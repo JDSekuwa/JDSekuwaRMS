@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { StatCard } from "@/components/ui/stat-card";
+import { PaginationControls } from "@/components/ui/pagination-controls";
 import {
   DollarSign,
   ShoppingCart,
@@ -13,7 +14,8 @@ import {
   ArrowUpDown,
   TrendingUp,
   Receipt,
-  Wallet
+  CreditCard,
+  Info
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { SalesReportResponse } from "@/services/reports.service";
@@ -62,15 +64,19 @@ interface MonthlySalesReportProps {
   onDateRangeChange?: (startDate: string, endDate: string) => void;
 }
 
+const LEDGER_PAGE_SIZE = 10;
+
 export function MonthlySalesReport({ onDateRangeChange }: MonthlySalesReportProps) {
   const [activeFilter, setActiveFilter] = useState<SalesFilterPreset>("30days");
   const [dateRange, setDateRange] = useState(() => computeFilterDates("30days"));
   const [sortOrder, setSortOrder] = useState<"desc" | "asc">("desc");
+  const [ledgerPage, setLedgerPage] = useState(1);
 
   const { startDate, endDate } = dateRange;
 
   const handleFilterSelect = (preset: SalesFilterPreset) => {
     setActiveFilter(preset);
+    setLedgerPage(1);
     if (preset !== "custom") {
       const newRange = computeFilterDates(preset);
       setDateRange(newRange);
@@ -81,6 +87,7 @@ export function MonthlySalesReport({ onDateRangeChange }: MonthlySalesReportProp
   const handleCustomDateChange = (start: string, end: string) => {
     const updated = { startDate: start, endDate: end };
     setDateRange(updated);
+    setLedgerPage(1);
     onDateRangeChange?.(updated.startDate, updated.endDate);
   };
 
@@ -105,6 +112,13 @@ export function MonthlySalesReport({ onDateRangeChange }: MonthlySalesReportProp
       ? b.date.localeCompare(a.date)
       : a.date.localeCompare(b.date);
   });
+
+  const totalLedgerPages = Math.ceil(sortedBreakdown.length / LEDGER_PAGE_SIZE);
+  const safeLedgerPage = Math.min(ledgerPage, Math.max(1, totalLedgerPages));
+  const paginatedBreakdown = sortedBreakdown.slice(
+    (safeLedgerPage - 1) * LEDGER_PAGE_SIZE,
+    safeLedgerPage * LEDGER_PAGE_SIZE
+  );
 
   return (
     <div className="space-y-6 animate-fade-in-up">
@@ -177,12 +191,25 @@ export function MonthlySalesReport({ onDateRangeChange }: MonthlySalesReportProp
       {summary && !isLoading && (
         <div className="space-y-6">
           {/* 1. Primary Executive Stat Cards */}
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
             <StatCard
               title="Overall Sales"
               value={rs(summary.totalSales)}
               icon={<DollarSign />}
               description={`Gross sales (${summary.startDate} to ${summary.endDate})`}
+            />
+            <StatCard
+              title="Sales on Credit"
+              value={rs(summary.creditSales)}
+              icon={<CreditCard />}
+              delta={{
+                value: summary.totalSales > 0
+                  ? `${((summary.creditSales / summary.totalSales) * 100).toFixed(1)}%`
+                  : "0.0%",
+                isPos: false,
+                label: "of sales",
+              }}
+              description={`Credit Still Due: ${rs(summary.creditStillDue)}`}
             />
             <StatCard
               title="Overall Expenses"
@@ -298,7 +325,38 @@ export function MonthlySalesReport({ onDateRangeChange }: MonthlySalesReportProp
                     </td>
                   </tr>
                   <tr>
-                    <td className="py-2.5 px-4 font-semibold">Purchases & Operational Expenses</td>
+                    <td className="py-2.5 px-4 font-semibold">Sales on Credit</td>
+                    <td className="py-2.5 px-4 text-right font-mono text-ink-muted">REV-CREDIT</td>
+                    <td className="py-2.5 px-4 text-right font-mono text-ink-muted">
+                      {summary.totalSales > 0
+                        ? `${((summary.creditSales / summary.totalSales) * 100).toFixed(1)}%`
+                        : "0.0%"}
+                    </td>
+                    <td className="py-2.5 px-4 text-right font-mono font-bold text-warning">
+                      {rs(summary.creditSales)}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="py-2.5 px-4 font-semibold">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span>Credit Still Due</span>
+                        <span
+                          title="Outstanding unpaid balance of credit sales originating within the selected report period (includes payments received after the period)."
+                          className="inline-flex items-center text-ink-muted hover:text-ink cursor-help"
+                          aria-label="Outstanding unpaid balance of credit sales originating within the selected report period (includes payments received after the period)."
+                        >
+                          <Info className="h-3.5 w-3.5" />
+                        </span>
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-4 text-right font-mono text-ink-muted">REC-OUT</td>
+                    <td className="py-2.5 px-4 text-right font-mono text-ink-muted">—</td>
+                    <td className="py-2.5 px-4 text-right font-mono font-bold text-danger">
+                      {rs(summary.creditStillDue)}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="py-2.5 px-4 font-semibold">Inventory &amp; Supply Purchase Cost</td>
                     <td className="py-2.5 px-4 text-right font-mono text-ink-muted">EXP-PURCH</td>
                     <td className="py-2.5 px-4 text-right font-mono text-ink-muted">
                       {summary.totalSales > 0
@@ -342,7 +400,10 @@ export function MonthlySalesReport({ onDateRangeChange }: MonthlySalesReportProp
               </div>
               <button
                 type="button"
-                onClick={() => setSortOrder(prev => (prev === "desc" ? "asc" : "desc"))}
+                onClick={() => {
+                  setSortOrder(prev => (prev === "desc" ? "asc" : "desc"));
+                  setLedgerPage(1);
+                }}
                 className="flex items-center gap-1 px-3 py-1 bg-surface-sunken hover:bg-surface-sunken/80 text-ink text-xs font-semibold rounded-control transition-colors"
               >
                 <ArrowUpDown className="h-3.5 w-3.5" />
@@ -364,7 +425,7 @@ export function MonthlySalesReport({ onDateRangeChange }: MonthlySalesReportProp
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
-                  {sortedBreakdown.map((row) => {
+                  {paginatedBreakdown.map((row) => {
                     const dateObj = new Date(`${row.date}T00:00:00`);
                     const weekday = dateObj.toLocaleDateString("en-US", { weekday: "short" });
                     const hasActivity = row.totalSales > 0 || row.totalExpenses > 0;
@@ -447,6 +508,14 @@ export function MonthlySalesReport({ onDateRangeChange }: MonthlySalesReportProp
                 )}
               </table>
             </div>
+
+            <PaginationControls
+              currentPage={safeLedgerPage}
+              totalPages={totalLedgerPages}
+              totalItems={sortedBreakdown.length}
+              limit={LEDGER_PAGE_SIZE}
+              onPageChange={setLedgerPage}
+            />
           </div>
         </div>
       )}
