@@ -1,3 +1,4 @@
+import { getErrorStatus, getErrorMessage } from "@/lib/errors";
 import { requireRole } from "@/services/auth.service";
 import { writeOff } from "@/services/credit.service";
 import { Role } from "@/generated/prisma/client";
@@ -13,10 +14,10 @@ export async function POST(
 
     const updated = await writeOff(creditLedgerId, profile.id);
     return NextResponse.json(updated);
-  } catch (error: any) {
-    const status = error.statusCode || 500;
+  } catch (error: unknown) {
+    const status = getErrorStatus(error) || 500;
     return NextResponse.json(
-      { error: error.message || "Internal Server Error" },
+      { error: getErrorMessage(error, "Internal Server Error") },
       { status }
     );
   }

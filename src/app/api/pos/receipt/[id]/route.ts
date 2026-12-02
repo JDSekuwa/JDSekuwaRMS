@@ -1,3 +1,4 @@
+import { getErrorStatus, getErrorMessage } from "@/lib/errors";
 import { requireRole } from "@/services/auth.service";
 import { Role } from "@/generated/prisma/client";
 import { buildReceiptPayload } from "@/services/print.service";
@@ -17,10 +18,10 @@ export async function GET(
 
     const payload = await buildReceiptPayload(id);
     return NextResponse.json(payload);
-  } catch (error: any) {
-    const status = error.statusCode || 500;
+  } catch (error: unknown) {
+    const status = getErrorStatus(error) || 500;
     return NextResponse.json(
-      { error: error.message || "Internal Server Error" },
+      { error: getErrorMessage(error, "Internal Server Error") },
       { status }
     );
   }

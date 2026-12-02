@@ -1,3 +1,4 @@
+import { getErrorStatus, getErrorMessage } from "@/lib/errors";
 import { requireRole } from "@/services/auth.service";
 import { prisma } from "@/lib/prisma";
 import { Role } from "@/generated/prisma/client";
@@ -34,10 +35,10 @@ export async function GET() {
     serverCache.set(cacheKey, lowStockItems, 5); // Cache for 5 seconds
 
     return NextResponse.json(lowStockItems);
-  } catch (error: any) {
-    const status = error.statusCode || 500;
+  } catch (error: unknown) {
+    const status = getErrorStatus(error) || 500;
     return NextResponse.json(
-      { error: error.message || "Failed to fetch low stock alerts." },
+      { error: getErrorMessage(error, "Failed to fetch low stock alerts.") },
       { status }
     );
   }

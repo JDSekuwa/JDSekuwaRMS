@@ -1,3 +1,4 @@
+import { getErrorMessage } from "@/lib/errors";
 import { createClient } from "@/lib/supabase";
 import { NextResponse } from "next/server";
 
@@ -19,7 +20,7 @@ export async function POST(request: Request) {
     });
 
     if (error) {
-      return NextResponse.json({ error: error.message }, { status: 400 });
+      return NextResponse.json({ error: getErrorMessage(error) }, { status: 400 });
     }
 
     const response = NextResponse.json({
@@ -35,9 +36,9 @@ export async function POST(request: Request) {
     });
 
     return response;
-  } catch (error: any) {
+  } catch (error: unknown) {
     return NextResponse.json(
-      { error: error?.message || "Internal server error" },
+      { error: getErrorMessage(error, "Internal server error") },
       { status: 500 }
     );
   }

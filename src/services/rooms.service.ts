@@ -2,7 +2,7 @@ import { prisma, superuserPrisma } from "../lib/prisma";
 import { Role, RoomStatus, RoomStayStatus, PaymentType, CreditSource } from "../generated/prisma/client";
 import { setSessionContext, getCachedProfile } from "./auth.service";
 import { logAction } from "./audit.service";
-import { deductForSale, restoreForVoid } from "./inventory.service";
+import { deductForSale, restoreForVoid, restoreStockBatch } from "./inventory.service";
 import { upsertCreditEntry } from "./credit.service";
 import { RoomConflictError, ForbiddenError } from "../lib/errors";
 import { serverCache } from "../lib/cache";
@@ -282,31 +282,35 @@ export async function addRoomServiceCharges(
       throw new RoomConflictError("Room stay was updated by another session");
     }
 
-    const createdItems = [];
+    const uniqueMenuIds = Array.from(new Set(charges.map((c) => c.menuItemId)));
+    const menuRows = await tx.menuItem.findMany({
+      where: { id: { in: uniqueMenuIds } },
+    });
+    const menuMap = new Map(menuRows.map((m) => [m.id, m]));
 
+    const orderItemsData = [];
     for (const charge of charges) {
       const { menuItemId, qty } = charge;
-      const menu = await tx.menuItem.findUnique({
-        where: { id: menuItemId }
-      });
+      const menu = menuMap.get(menuItemId);
       if (!menu) {
         throw new Error(`Menu item not found: ${menuItemId}`);
       }
 
       // Deduct raw ingredients atomically
       const deductions = await deductForSale(menuItemId, qty, undefined, tx);
-
-      const orderItem = await tx.orderItem.create({
-        data: {
-          roomStayId,
-          menuItemId,
-          qty,
-          unitPrice: menu.price,
-          rawDeductions: deductions,
-        }
+      orderItemsData.push({
+        roomStayId,
+        menuItemId,
+        qty,
+        unitPrice: menu.price,
+        rawDeductions: deductions,
       });
-      createdItems.push(orderItem);
     }
+
+    const createdItems =
+      orderItemsData.length > 0
+        ? await tx.orderItem.createManyAndReturn({ data: orderItemsData })
+        : [];
 
     await logAction(userId, "ADD_ROOM_SERVICE_CHARGES", "RoomStay", roomStayId, { charges }, tx);
 
@@ -520,17 +524,22 @@ export async function vacateRoomStay(
       throw new Error("Room stay is not active");
     }
 
-    // 1. Void all active posted service items and restore raw ingredient stock
-    for (const item of roomStay.orderItems) {
-      await tx.orderItem.update({
-        where: { id: item.id },
+    // 1. Void all active posted service items and restore raw ingredient stock in batch
+    if (roomStay.orderItems.length > 0) {
+      const itemIds = roomStay.orderItems.map((i) => i.id);
+      await tx.orderItem.updateMany({
+        where: { id: { in: itemIds } },
         data: {
           isVoid: true,
           voidedById: userId,
-          voidedAt: new Date()
-        }
+          voidedAt: new Date(),
+        },
       });
-      await restoreForVoid(item.id, tx);
+
+      const allDeductions = roomStay.orderItems.flatMap(
+        (i) => (i.rawDeductions as Array<{ rawItemId: string; qtyDeducted: number }> | null) ?? []
+      );
+      await restoreStockBatch(allDeductions, tx);
     }
 
     // 2. Mark room stay as CANCELLED with optimistic locking

@@ -6,27 +6,11 @@ import { useAuth } from "@/lib/auth-context";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
 import {
-  DollarSign, TrendingUp, Calendar, ShoppingCart, Users, Bed,
+  DollarSign, Calendar, ShoppingCart, Users, Bed,
   AlertTriangle, Package, Loader2, Printer
 } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn, formatRs as rs, getDefaultDateRange } from "@/lib/utils";
 import { MonthlySalesReport } from "@/components/reports/monthly-sales-report";
-
-/* ───────────────────────────── helpers ───────────────────────────── */
-
-function defaultRange() {
-  const end = new Date();
-  const start = new Date();
-  start.setDate(end.getDate() - 30);
-  return {
-    startDate: start.toISOString().split("T")[0],
-    endDate: end.toISOString().split("T")[0],
-  };
-}
-
-function rs(n: number) {
-  return `Rs. ${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
 
 /* ───────────────────────────── types ────────────────────────────── */
 
@@ -36,24 +20,6 @@ interface DailySales {
   tableSales: number;
   roomSales: number;
   totalSales: number;
-}
-
-interface CogsItem {
-  menuItemId: string;
-  name: string;
-  qty: number;
-  costPerUnit: number;
-  subtotalCogs: number;
-}
-
-interface CogsReport {
-  totalCogs: number;
-  items: CogsItem[];
-}
-
-interface ItemWise {
-  bestSellers: { name: string; qty: number; revenue: number }[];
-  slowSellers: { name: string; qty: number; revenue: number }[];
 }
 
 interface PurchaseCost {
@@ -75,36 +41,39 @@ interface RoomOccupancy {
   totalRoomRevenue: number;
 }
 
-interface ProfitSummary {
-  totalSales: number;
-  totalPurchaseCost: number;
-  cogs: number;
-  grossProfit: number;
-  writeOffs: number;
-  netProfit: number;
+interface CreditCustomerDetail {
+  phone: string;
+  customerName: string;
+  isOverdue: boolean;
+  totalOutstanding: number;
+}
+
+interface CreditCustomersResponse {
+  data: CreditCustomerDetail[];
+}
+
+interface RoomDetail {
+  id: string;
+  name: string;
+  status: string;
+  nightlyRate: number | string;
 }
 
 /* ───────────────────────── active tab type ──────────────────────── */
 
 type ReportTab =
   | "daily"
-  | "cogs"
-  | "items"
   | "purchases"
   | "credit"
   | "rooms"
-  | "profit"
   | "sales";
 
 const TABS: { key: ReportTab; label: string; superOnly?: boolean }[] = [
   { key: "daily", label: "Daily Sales" },
-  { key: "cogs", label: "COGS" },
-  { key: "items", label: "Item-wise Sales" },
   { key: "purchases", label: "Purchase Costs" },
   { key: "credit", label: "Credit Outstanding" },
   { key: "rooms", label: "Room Occupancy" },
-  { key: "profit", label: "Profit Summary", superOnly: true },
-  { key: "sales", label: "Sales Performance" },
+  { key: "sales", label: "Sales Performance", superOnly: true },
 ];
 
 /* ═══════════════════════════ component ══════════════════════════ */
@@ -114,9 +83,9 @@ export default function ReportsPage() {
   const isSuperAdmin = role === "SUPER_ADMIN";
 
   const [activeTab, setActiveTab] = useState<ReportTab>("daily");
-  const [startDate, setStartDate] = useState(defaultRange().startDate);
-  const [endDate, setEndDate] = useState(defaultRange().endDate);
-  const [salesDates, setSalesDates] = useState(() => defaultRange());
+  const [startDate, setStartDate] = useState(() => getDefaultDateRange().startDate);
+  const [endDate, setEndDate] = useState(() => getDefaultDateRange().endDate);
+  const [salesDates, setSalesDates] = useState(() => getDefaultDateRange());
 
   const params = `startDate=${startDate}&endDate=${endDate}`;
 
@@ -130,26 +99,6 @@ export default function ReportsPage() {
       return r.json();
     },
     enabled: activeTab === "daily",
-  });
-
-  const cogs = useQuery<CogsReport>({
-    queryKey: ["report-cogs", startDate, endDate],
-    queryFn: async () => {
-      const r = await fetch(`/api/reports/cogs?${params}`);
-      if (!r.ok) throw new Error("Failed");
-      return r.json();
-    },
-    enabled: activeTab === "cogs",
-  });
-
-  const items = useQuery<ItemWise>({
-    queryKey: ["report-items", startDate, endDate],
-    queryFn: async () => {
-      const r = await fetch(`/api/reports/item-wise-sales?${params}`);
-      if (!r.ok) throw new Error("Failed");
-      return r.json();
-    },
-    enabled: activeTab === "items",
   });
 
   const purchases = useQuery<PurchaseCost>({
@@ -182,17 +131,7 @@ export default function ReportsPage() {
     enabled: activeTab === "rooms",
   });
 
-  const profit = useQuery<ProfitSummary>({
-    queryKey: ["report-profit", startDate, endDate],
-    queryFn: async () => {
-      const r = await fetch(`/api/reports/profit-summary?${params}`);
-      if (!r.ok) throw new Error("Failed");
-      return r.json();
-    },
-    enabled: activeTab === "profit" && isSuperAdmin,
-  });
-
-  const creditDetails = useQuery<any>({
+  const creditDetails = useQuery<CreditCustomersResponse>({
     queryKey: ["report-credit-details"],
     queryFn: async () => {
       const r = await fetch("/api/credit/customers?limit=100");
@@ -202,7 +141,7 @@ export default function ReportsPage() {
     enabled: activeTab === "credit",
   });
 
-  const roomDetails = useQuery<any[]>({
+  const roomDetails = useQuery<RoomDetail[]>({
     queryKey: ["report-room-details"],
     queryFn: async () => {
       const r = await fetch("/api/rooms");
@@ -215,17 +154,13 @@ export default function ReportsPage() {
   /* helpers to check loading for current tab */
   const isLoading =
     (activeTab === "daily" && daily.isLoading) ||
-    (activeTab === "cogs" && cogs.isLoading) ||
-    (activeTab === "items" && items.isLoading) ||
     (activeTab === "purchases" && purchases.isLoading) ||
     (activeTab === "credit" && (credit.isLoading || creditDetails.isLoading)) ||
-    (activeTab === "rooms" && (rooms.isLoading || roomDetails.isLoading)) ||
-    (activeTab === "profit" && profit.isLoading);
+    (activeTab === "rooms" && (rooms.isLoading || roomDetails.isLoading));
 
   /* ── tab needs dates? ──────────────────────────────────────────── */
-  const needsDates = ["cogs", "items", "purchases", "rooms", "profit"].includes(activeTab);
+  const needsDates = ["purchases", "rooms"].includes(activeTab);
 
-  /* ── filtered tabs (hide profit for non-super) ─────────────────── */
   const visibleTabs = useMemo(
     () => TABS.filter((t) => !t.superOnly || isSuperAdmin),
     [isSuperAdmin]
@@ -350,117 +285,6 @@ export default function ReportsPage() {
         </div>
       )}
 
-      {/* ═══════════════ TAB: COGS ═══════════════ */}
-      {activeTab === "cogs" && cogs.data && (
-        <div className="space-y-5 animate-fade-in-up">
-          <StatCard title="Total Cost of Goods Sold (COGS)" value={rs(cogs.data.totalCogs)} icon={<Package />} />
-
-          <div className="rounded-card border border-border bg-card p-6 space-y-4">
-            <h4 className="text-sm font-bold text-ink border-b border-border pb-2">Cost of Goods Sold (COGS) Ledger — {startDate} to {endDate}</h4>
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-ink">
-                <thead>
-                  <tr className="border-b border-border text-ink-muted/80 text-left font-bold bg-surface-sunken/40">
-                    <th className="py-2.5 px-4">Menu Item Name</th>
-                    <th className="py-2.5 px-4 text-right">Unit Recipe Cost (NPR)</th>
-                    <th className="py-2.5 px-4 text-right">Quantity Sold</th>
-                    <th className="py-2.5 px-4 text-right">Subtotal COGS (NPR)</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {cogs.data.items.map((item) => (
-                    <tr key={item.menuItemId} className="hover:bg-surface-sunken/30">
-                      <td className="py-2.5 px-4 font-semibold">{item.name}</td>
-                      <td className="py-2.5 px-4 text-right font-mono">{rs(item.costPerUnit)}</td>
-                      <td className="py-2.5 px-4 text-right font-mono">{item.qty}</td>
-                      <td className="py-2.5 px-4 text-right font-mono font-bold text-danger">{rs(item.subtotalCogs)}</td>
-                    </tr>
-                  ))}
-                  {cogs.data.items.length === 0 && (
-                    <tr>
-                      <td colSpan={4} className="py-8 text-center text-ink-muted italic">No items sold in range.</td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ═══════════════ TAB: Item-wise Sales ═══════════════ */}
-      {activeTab === "items" && items.data && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 animate-fade-in-up">
-          {/* Best Sellers */}
-          <div className="rounded-card border border-border bg-card p-6 space-y-4">
-            <h4 className="text-sm font-bold text-ink border-b border-border pb-2 flex items-center gap-2">
-              <TrendingUp className="h-4 w-4 text-success" /> Top 5 Best Sellers
-            </h4>
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-ink">
-                <thead>
-                  <tr className="border-b border-border text-ink-muted/80 text-left font-bold bg-surface-sunken/40">
-                    <th className="py-2.5 px-4 w-12 text-center">Rank</th>
-                    <th className="py-2.5 px-4">Item Name</th>
-                    <th className="py-2.5 px-4 text-right">Quantity Sold</th>
-                    <th className="py-2.5 px-4 text-right">Revenue (NPR)</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {items.data.bestSellers.map((item, idx) => (
-                    <tr key={item.name} className="hover:bg-surface-sunken/30">
-                      <td className="py-2.5 px-4 text-center font-bold text-success font-mono">{idx + 1}</td>
-                      <td className="py-2.5 px-4 font-semibold">{item.name}</td>
-                      <td className="py-2.5 px-4 text-right font-mono">{item.qty}</td>
-                      <td className="py-2.5 px-4 text-right font-mono font-bold text-success">{rs(item.revenue)}</td>
-                    </tr>
-                  ))}
-                  {items.data.bestSellers.length === 0 && (
-                    <tr>
-                      <td colSpan={4} className="py-8 text-center text-ink-muted italic">No items sold matching range.</td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          {/* Slow Sellers */}
-          <div className="rounded-card border border-border bg-card p-6 space-y-4">
-            <h4 className="text-sm font-bold text-ink border-b border-border pb-2 flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4 text-warning" /> Top 5 Slow Movers
-            </h4>
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-ink">
-                <thead>
-                  <tr className="border-b border-border text-ink-muted/80 text-left font-bold bg-surface-sunken/40">
-                    <th className="py-2.5 px-4 w-12 text-center">Rank</th>
-                    <th className="py-2.5 px-4">Item Name</th>
-                    <th className="py-2.5 px-4 text-right">Quantity Sold</th>
-                    <th className="py-2.5 px-4 text-right">Revenue (NPR)</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {items.data.slowSellers.map((item, idx) => (
-                    <tr key={item.name} className="hover:bg-surface-sunken/30">
-                      <td className="py-2.5 px-4 text-center font-bold text-warning font-mono">{idx + 1}</td>
-                      <td className="py-2.5 px-4 font-semibold">{item.name}</td>
-                      <td className="py-2.5 px-4 text-right font-mono">{item.qty}</td>
-                      <td className="py-2.5 px-4 text-right font-mono font-bold text-warning">{rs(item.revenue)}</td>
-                    </tr>
-                  ))}
-                  {items.data.slowSellers.length === 0 && (
-                    <tr>
-                      <td colSpan={4} className="py-8 text-center text-ink-muted italic">No items sold matching range.</td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* ═══════════════ TAB: Purchase Costs ═══════════════ */}
       {activeTab === "purchases" && purchases.data && (
         <div className="space-y-5">
@@ -541,7 +365,7 @@ export default function ReportsPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
-                  {creditDetails.data?.data?.map((c: any) => (
+                  {creditDetails.data?.data?.map((c) => (
                     <tr key={c.phone} className="hover:bg-surface-sunken/30">
                       <td className="py-2.5 px-4 font-semibold">{c.customerName}</td>
                       <td className="py-2.5 px-4 font-mono">{c.phone}</td>
@@ -595,7 +419,7 @@ export default function ReportsPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
-                  {roomDetails.data?.map((r: any) => (
+                  {roomDetails.data?.map((r) => (
                     <tr key={r.id} className="hover:bg-surface-sunken/30">
                       <td className="py-2.5 px-4 font-semibold">{r.name}</td>
                       <td className="py-2.5 px-4 text-center">
@@ -621,122 +445,8 @@ export default function ReportsPage() {
         </div>
       )}
 
-      {/* ═══════════════ TAB: Profit Summary (Super Admin Only) ═══════════════ */}
-      {activeTab === "profit" && isSuperAdmin && profit.data && (
-        <div className="space-y-5 animate-fade-in-up">
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-            <StatCard
-              title="Total Revenue"
-              value={rs(profit.data.totalSales)}
-              icon={<TrendingUp />}
-            />
-            <StatCard
-              title="Cost of Goods Sold (COGS)"
-              value={rs(profit.data.cogs)}
-              icon={<Package />}
-            />
-            <StatCard
-              title="Gross Profit"
-              value={rs(profit.data.grossProfit)}
-              icon={<DollarSign />}
-              delta={{
-                value: profit.data.totalSales > 0
-                  ? `${((profit.data.grossProfit / profit.data.totalSales) * 100).toFixed(1)}%`
-                  : "0%",
-                isPos: profit.data.grossProfit >= 0,
-                label: "Gross margin",
-              }}
-              className={profit.data.grossProfit >= 0 ? "border-success/30" : "border-danger/30"}
-            />
-            <StatCard
-              title="Net Profit"
-              value={rs(profit.data.netProfit)}
-              icon={<DollarSign />}
-              delta={{
-                value: profit.data.totalSales > 0
-                  ? `${((profit.data.netProfit / profit.data.totalSales) * 100).toFixed(1)}%`
-                  : "0%",
-                isPos: profit.data.netProfit >= 0,
-                label: "Net margin",
-              }}
-              className={profit.data.netProfit >= 0 ? "border-success/30" : "border-danger/30"}
-            />
-          </div>
-
-          <div className="rounded-card border border-border bg-card p-6 space-y-4">
-            <h4 className="text-sm font-bold text-ink border-b border-border pb-2">Profit & Loss Income Statement Ledger — {startDate} to {endDate}</h4>
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-ink">
-                <thead>
-                  <tr className="border-b border-border text-ink-muted/80 text-left font-bold bg-surface-sunken/40">
-                    <th className="py-2.5 px-4">Financial Item Line</th>
-                    <th className="py-2.5 px-4 text-right">Accounting Code</th>
-                    <th className="py-2.5 px-4 text-right">Amount (NPR)</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  <tr>
-                    <td className="py-2.5 px-4 font-semibold text-ink">Gross Operating Revenue</td>
-                    <td className="py-2.5 px-4 text-right font-mono text-ink-muted">PL-REV</td>
-                    <td className="py-2.5 px-4 text-right font-mono text-success font-bold">{rs(profit.data.totalSales)}</td>
-                  </tr>
-                  <tr>
-                    <td className="py-2.5 px-4 font-semibold text-ink">Cost of Goods Sold (COGS)</td>
-                    <td className="py-2.5 px-4 text-right font-mono text-ink-muted">PL-COGS</td>
-                    <td className="py-2.5 px-4 text-right font-mono text-danger font-bold">- {rs(profit.data.cogs)}</td>
-                  </tr>
-                  <tr className="bg-surface-sunken font-bold">
-                    <td className="py-3 px-4">Gross Operating Profit</td>
-                    <td className="py-3 px-4 text-right font-mono text-ink-muted">PL-GPROFIT</td>
-                    <td className={cn(
-                      "py-3 px-4 text-right font-mono",
-                      profit.data.grossProfit >= 0 ? "text-success" : "text-danger"
-                    )}>
-                      {rs(profit.data.grossProfit)}
-                    </td>
-                  </tr>
-                  <tr className="font-semibold text-ink">
-                    <td className="py-2.5 px-4">Gross Margin (%)</td>
-                    <td className="py-2.5 px-4 text-right font-mono text-ink-muted">PL-GMARGIN</td>
-                    <td className="py-2.5 px-4 text-right font-mono text-primary font-bold">
-                      {profit.data.totalSales > 0
-                        ? `${((profit.data.grossProfit / profit.data.totalSales) * 100).toFixed(2)}%`
-                        : "0.00%"}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td className="py-2.5 px-4 font-semibold text-ink">Operating Losses (Write-offs)</td>
-                    <td className="py-2.5 px-4 text-right font-mono text-ink-muted">PL-LOSS</td>
-                    <td className="py-2.5 px-4 text-right font-mono text-danger font-bold">- {rs(profit.data.writeOffs)}</td>
-                  </tr>
-                  <tr className="bg-surface-sunken font-bold text-sm">
-                    <td className="py-3 px-4">Net Profit</td>
-                    <td className="py-3 px-4 text-right font-mono text-ink-muted">PL-NPROFIT</td>
-                    <td className={cn(
-                      "py-3 px-4 text-right font-mono",
-                      profit.data.netProfit >= 0 ? "text-success" : "text-danger"
-                    )}>
-                      {rs(profit.data.netProfit)}
-                    </td>
-                  </tr>
-                  <tr className="font-bold text-sm">
-                    <td className="py-3 px-4">Net Margin (%)</td>
-                    <td className="py-3 px-4 text-right font-mono text-ink-muted">PL-NMARGIN</td>
-                    <td className="py-3 px-4 text-right font-mono text-primary">
-                      {profit.data.totalSales > 0
-                        ? `${((profit.data.netProfit / profit.data.totalSales) * 100).toFixed(2)}%`
-                        : "0.00%"}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* ═══════════════ TAB: Monthly Sales ═══════════════ */}
-      {activeTab === "sales" && (
+      {activeTab === "sales" && isSuperAdmin && (
         <MonthlySalesReport
           onDateRangeChange={(s, e) => {
             setSalesDates({ startDate: s, endDate: e });

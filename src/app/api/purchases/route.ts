@@ -1,3 +1,4 @@
+import { getErrorStatus, getErrorMessage } from "@/lib/errors";
 import { requireRole } from "@/services/auth.service";
 import { recordPurchase, recordPurchases, listPurchases, PurchaseFilters } from "@/services/purchase.service";
 import { Role } from "@/generated/prisma/client";
@@ -51,10 +52,10 @@ export async function GET(request: Request) {
       return NextResponse.json(paginateResults(result.purchases, result.total, page, limit));
     }
     return NextResponse.json(result);
-  } catch (error: any) {
-    const status = error.statusCode || 500;
+  } catch (error: unknown) {
+    const status = getErrorStatus(error) || 500;
     return NextResponse.json(
-      { error: error.message || "Internal Server Error" },
+      { error: getErrorMessage(error, "Internal Server Error") },
       { status }
     );
   }
@@ -92,10 +93,10 @@ export async function POST(request: Request) {
     serverCache.invalidate("dashboard");
 
     return NextResponse.json(purchase);
-  } catch (error: any) {
-    const status = error.statusCode || 500;
+  } catch (error: unknown) {
+    const status = getErrorStatus(error) || 500;
     return NextResponse.json(
-      { error: error.message || "Internal Server Error" },
+      { error: getErrorMessage(error, "Internal Server Error") },
       { status }
     );
   }

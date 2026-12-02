@@ -1,3 +1,4 @@
+import { getErrorStatus, getErrorMessage } from "@/lib/errors";
 import { requireRole } from "@/services/auth.service";
 import { checkIn } from "@/services/rooms.service";
 import { Role } from "@/generated/prisma/client";
@@ -37,10 +38,10 @@ export async function POST(
 
     const roomStay = await checkIn(roomId, guestDetails, profile.id);
     return NextResponse.json(roomStay);
-  } catch (error: any) {
-    const status = error.statusCode || 500;
+  } catch (error: unknown) {
+    const status = getErrorStatus(error) || 500;
     return NextResponse.json(
-      { error: error.message || "Internal Server Error" },
+      { error: getErrorMessage(error, "Internal Server Error") },
       { status }
     );
   }

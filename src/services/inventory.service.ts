@@ -1,5 +1,5 @@
 import { prisma, superuserPrisma } from "../lib/prisma";
-import { Role, Unit } from "../generated/prisma/client";
+import { Prisma, Role, Unit } from "../generated/prisma/client";
 import { setSessionContext, getCachedProfile } from "./auth.service";
 import { logAction } from "./audit.service";
 import { InsufficientStockError, ForbiddenError } from "../lib/errors";
@@ -35,32 +35,42 @@ export interface InventoryItem {
  * If the role is WORKER, it queries raw_items_worker_view (which excludes cost_price).
  * If the role is ADMIN or SUPER_ADMIN, it queries the base table using superuserPrisma.
  */
+interface WorkerRawItemRow {
+  id: string;
+  name: string;
+  unit: string;
+  current_stock: Prisma.Decimal | number | string;
+  min_threshold: Prisma.Decimal | number | string;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
+
 export async function getInventoryList(
   role: Role,
   options?: { skip?: number; take?: number; search?: string }
 ): Promise<{ items: InventoryItem[]; total: number }> {
   if (role === Role.WORKER) {
-    let query = `SELECT id, name, unit, current_stock, min_threshold, created_at, updated_at FROM public.raw_items_worker_view`;
-    let countQuery = `SELECT COUNT(*)::integer FROM public.raw_items_worker_view`;
-    const params: any[] = [];
-    const countParams: any[] = [];
+    const searchPattern = options?.search ? `%${options.search}%` : null;
+    const whereSql = searchPattern
+      ? Prisma.sql`WHERE name ILIKE ${searchPattern}`
+      : Prisma.empty;
+    const limitOffsetSql =
+      options?.skip !== undefined && options?.take !== undefined
+        ? Prisma.sql`LIMIT ${options.take} OFFSET ${options.skip}`
+        : Prisma.empty;
 
-    if (options?.search) {
-      query += ` WHERE name ILIKE $1`;
-      countQuery += ` WHERE name ILIKE $1`;
-      params.push(`%${options.search}%`);
-      countParams.push(`%${options.search}%`);
-    }
-
-    query += ` ORDER BY name ASC`;
-
-    if (options?.skip !== undefined && options?.take !== undefined) {
-      params.push(options.take, options.skip);
-      query += ` LIMIT $${params.length - 1} OFFSET $${params.length}`;
-    }
-
-    const items: any[] = await prisma.$queryRawUnsafe(query, ...params);
-    const countRes: any[] = await prisma.$queryRawUnsafe(countQuery, ...countParams);
+    const items = await prisma.$queryRaw<WorkerRawItemRow[]>`
+      SELECT id, name, unit, current_stock, min_threshold, created_at, updated_at
+      FROM public.raw_items_worker_view
+      ${whereSql}
+      ORDER BY name ASC
+      ${limitOffsetSql}
+    `;
+    const countRes = await prisma.$queryRaw<{ count: number }[]>`
+      SELECT COUNT(*)::integer AS count
+      FROM public.raw_items_worker_view
+      ${whereSql}
+    `;
     const total = Number(countRes[0]?.count || 0);
 
     const data = items.map((item) => ({
@@ -78,7 +88,7 @@ export async function getInventoryList(
   }
 
   // Admins/Super Admins read base table using the superuser connection (to read cost_price)
-  const whereClause: any = {};
+  const whereClause: Prisma.RawItemWhereInput = {};
   if (options?.search) {
     whereClause.name = {
       contains: options.search,
@@ -132,7 +142,7 @@ export async function adjustStock(
       await setSessionContext(tx, profile.role, userId);
     }
 
-    const updateData: any = {
+    const updateData: Prisma.RawItemUpdateInput = {
       currentStock: {
         increment: qtyDelta,
       },
@@ -143,7 +153,7 @@ export async function adjustStock(
       updateData.costPrice = newCostPrice;
     }
 
-    const selectFields: any = {
+    const selectFields: Prisma.RawItemSelect = {
       id: true,
       name: true,
       unit: true,
@@ -387,50 +397,78 @@ export async function upsertRecipe(
 }
 
 /**
- * Calculates total ingredient cost for a menu item.
+ * Batch-calculates total ingredient cost for a list of menu items in O(1) queries.
  */
-export async function computeCostPerUnit(menuItemId: string): Promise<number> {
-  const recipe = await superuserPrisma.recipe.findUnique({
-    where: { menuItemId },
+export async function computeCostPerUnitBatch(
+  menuItemIds: string[]
+): Promise<Map<string, number>> {
+  const result = new Map<string, number>();
+  const uniqueIds = Array.from(new Set(menuItemIds));
+  if (uniqueIds.length === 0) return result;
+
+  const recipes = await superuserPrisma.recipe.findMany({
+    where: { menuItemId: { in: uniqueIds } },
     include: {
       lines: {
         include: {
-          rawItem: true,
+          rawItem: { select: { costPrice: true } },
         },
       },
     },
   });
 
-  if (!recipe) {
-    // ── Fallback: name-matching for direct retail items (no explicit recipe) ──
-    const menuItem = await superuserPrisma.menuItem.findUnique({
-      where: { id: menuItemId },
-      select: { name: true },
-    });
+  const recipeMap = new Map(recipes.map((r) => [r.menuItemId, r]));
+  const missingMenuIds: string[] = [];
 
-    if (!menuItem) return 0;
-
-    const normalizedMenuName = normalizeName(menuItem.name);
-
-    const allRawItems = await superuserPrisma.rawItem.findMany({
-      select: { id: true, name: true, costPrice: true },
-    });
-
-    const matchedRaw = allRawItems.find(
-      (r: { id: string; name: string; costPrice: any }) => normalizeName(r.name) === normalizedMenuName
-    );
-
-    return matchedRaw ? Number(matchedRaw.costPrice || 0) : 0;
+  for (const id of uniqueIds) {
+    const recipe = recipeMap.get(id);
+    if (!recipe) {
+      missingMenuIds.push(id);
+      continue;
+    }
+    let totalCost = 0;
+    for (const line of recipe.lines) {
+      totalCost += Number(line.rawItem.costPrice || 0) * Number(line.qtyPerUnit);
+    }
+    result.set(id, totalCost);
   }
 
-  let totalCost = 0;
-  for (const line of recipe.lines) {
-    const cost = Number(line.rawItem.costPrice || 0);
-    const qty = Number(line.qtyPerUnit);
-    totalCost += cost * qty;
+  if (missingMenuIds.length > 0) {
+    const [menuItems, allRawItems] = await Promise.all([
+      superuserPrisma.menuItem.findMany({
+        where: { id: { in: missingMenuIds } },
+        select: { id: true, name: true },
+      }),
+      superuserPrisma.rawItem.findMany({
+        select: { id: true, name: true, costPrice: true },
+      }),
+    ]);
+
+    const rawByNormalized = new Map<string, number>();
+    for (const r of allRawItems) {
+      const norm = normalizeName(r.name);
+      if (!rawByNormalized.has(norm)) {
+        rawByNormalized.set(norm, Number(r.costPrice || 0));
+      }
+    }
+
+    for (const m of menuItems) {
+      result.set(m.id, rawByNormalized.get(normalizeName(m.name)) ?? 0);
+    }
+    for (const id of missingMenuIds) {
+      if (!result.has(id)) result.set(id, 0);
+    }
   }
 
-  return totalCost;
+  return result;
+}
+
+/**
+ * Calculates total ingredient cost for a single menu item.
+ */
+export async function computeCostPerUnit(menuItemId: string): Promise<number> {
+  const map = await computeCostPerUnitBatch([menuItemId]);
+  return map.get(menuItemId) ?? 0;
 }
 
 /**
@@ -566,9 +604,41 @@ export async function deductForSale(
 }
 
 /**
+ * Aggregates raw item deductions by rawItemId and restores stock in one update per raw item.
+ */
+export async function restoreStockBatch(
+  deductions: Array<{ rawItemId: string; qtyDeducted: number }>,
+  tx?: Prisma.TransactionClient
+): Promise<void> {
+  if (deductions.length === 0) return;
+  const client = tx || prisma;
+
+  const qtyByRawItem = new Map<string, number>();
+  for (const d of deductions) {
+    qtyByRawItem.set(d.rawItemId, (qtyByRawItem.get(d.rawItemId) ?? 0) + Number(d.qtyDeducted));
+  }
+
+  for (const [rawItemId, totalQty] of qtyByRawItem.entries()) {
+    if (totalQty <= 0) continue;
+    await client.rawItem.update({
+      where: { id: rawItemId },
+      data: {
+        currentStock: {
+          increment: totalQty,
+        },
+      },
+      select: {
+        id: true,
+        currentStock: true,
+      },
+    });
+  }
+}
+
+/**
  * Restores raw inventory stock when an order item is voided.
  */
-export async function restoreForVoid(orderItemId: string, tx?: any): Promise<void> {
+export async function restoreForVoid(orderItemId: string, tx?: Prisma.TransactionClient): Promise<void> {
   const client = tx || prisma;
 
   // Fetch the order item including its raw deductions snapshot
@@ -585,19 +655,5 @@ export async function restoreForVoid(orderItemId: string, tx?: any): Promise<voi
     qtyDeducted: number;
   }>;
 
-  for (const deduction of deductions) {
-    // Increment stock back
-    await client.rawItem.update({
-      where: { id: deduction.rawItemId },
-      data: {
-        currentStock: {
-          increment: deduction.qtyDeducted,
-        },
-      },
-      select: {
-        id: true,
-        currentStock: true,
-      }
-    });
-  }
+  await restoreStockBatch(deductions, tx);
 }

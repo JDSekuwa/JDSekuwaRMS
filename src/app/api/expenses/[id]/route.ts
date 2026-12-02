@@ -1,3 +1,4 @@
+import { getErrorStatus, getErrorMessage } from "@/lib/errors";
 import { requireRole } from "@/services/auth.service";
 import { getExpenseById, updateExpense, deleteExpense } from "@/services/expense.service";
 import { Role, PaymentType } from "@/generated/prisma/client";
@@ -24,10 +25,10 @@ export async function GET(
 
     const expense = await getExpenseById(id, profile.id);
     return NextResponse.json(expense);
-  } catch (error: any) {
-    const status = error.statusCode || 500;
+  } catch (error: unknown) {
+    const status = getErrorStatus(error) || 500;
     return NextResponse.json(
-      { error: error.message || "Internal Server Error" },
+      { error: getErrorMessage(error, "Internal Server Error") },
       { status }
     );
   }
@@ -53,10 +54,10 @@ export async function PUT(
 
     const updated = await updateExpense(id, parseResult.data, profile.id);
     return NextResponse.json(updated);
-  } catch (error: any) {
-    const status = error.statusCode || 500;
+  } catch (error: unknown) {
+    const status = getErrorStatus(error) || 500;
     return NextResponse.json(
-      { error: error.message || "Internal Server Error" },
+      { error: getErrorMessage(error, "Internal Server Error") },
       { status }
     );
   }
@@ -72,10 +73,10 @@ export async function DELETE(
 
     const deleted = await deleteExpense(id, profile.id);
     return NextResponse.json({ success: true, deleted });
-  } catch (error: any) {
-    const status = error.statusCode || 500;
+  } catch (error: unknown) {
+    const status = getErrorStatus(error) || 500;
     return NextResponse.json(
-      { error: error.message || "Internal Server Error" },
+      { error: getErrorMessage(error, "Internal Server Error") },
       { status }
     );
   }

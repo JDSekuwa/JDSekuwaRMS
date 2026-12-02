@@ -1,3 +1,4 @@
+import { getErrorStatus, getErrorMessage } from "@/lib/errors";
 import { requireRole } from "@/services/auth.service";
 import { mergeTableOrders } from "@/services/sales.service";
 import { prisma } from "@/lib/prisma";
@@ -55,10 +56,10 @@ export async function POST(
 
     const data = await mergeTableOrders(sourceOrder.id, targetOrder.id, profile.id);
     return NextResponse.json(data);
-  } catch (error: any) {
-    const status = error.statusCode || 500;
+  } catch (error: unknown) {
+    const status = getErrorStatus(error) || 500;
     return NextResponse.json(
-      { error: error.message || "Internal Server Error" },
+      { error: getErrorMessage(error, "Internal Server Error") },
       { status }
     );
   }

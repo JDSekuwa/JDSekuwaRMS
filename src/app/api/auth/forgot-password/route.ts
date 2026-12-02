@@ -1,3 +1,4 @@
+import { getErrorMessage } from "@/lib/errors";
 import { sendPasswordResetEmail } from "@/services/email.service";
 import { NextResponse } from "next/server";
 
@@ -16,9 +17,9 @@ export async function POST(request: Request) {
       message: "Password reset request sent.",
       data,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     return NextResponse.json(
-      { error: error?.message || "Internal server error" },
+      { error: getErrorMessage(error, "Internal server error") },
       { status: 500 }
     );
   }

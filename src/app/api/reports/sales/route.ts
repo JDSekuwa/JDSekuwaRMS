@@ -1,3 +1,4 @@
+import { getErrorStatus, getErrorMessage } from "@/lib/errors";
 import { requireRole } from "@/services/auth.service";
 import { getSalesReport } from "@/services/reports.service";
 import { Role } from "@/generated/prisma/client";
@@ -23,7 +24,7 @@ const querySchema = z
 
 export async function GET(request: NextRequest) {
   try {
-    const profile = await requireRole([Role.ADMIN, Role.SUPER_ADMIN]);
+    const profile = await requireRole([Role.SUPER_ADMIN]);
 
     const { searchParams } = new URL(request.url);
     const startDateParam = searchParams.get("startDate");
@@ -57,10 +58,10 @@ export async function GET(request: NextRequest) {
     );
 
     return NextResponse.json(report);
-  } catch (error: any) {
-    const status = error.statusCode || 500;
+  } catch (error: unknown) {
+    const status = getErrorStatus(error) || 500;
     return NextResponse.json(
-      { error: error.message || "Internal Server Error" },
+      { error: getErrorMessage(error, "Internal Server Error") },
       { status }
     );
   }

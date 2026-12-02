@@ -1,8 +1,10 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/lib/auth-context";
+import { useRoomData } from "@/hooks/use-room-data";
+import type { Room } from "@/components/rooms/room-types";
 import { PageHeader } from "@/components/ui/page-header";
 import { Modal } from "@/components/ui/modal-sheet";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -31,54 +33,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-/* ───────────────────────────── TYPES ───────────────────────────── */
-
-interface OrderItem {
-  id: string;
-  name: string;
-  qty: number;
-  unitPrice: number;
-  total: number;
-}
-
-interface ActiveStay {
-  id: string;
-  guestName: string;
-  phone: string;
-  idProof: string;
-  numGuests: number;
-  checkIn: string;
-  expectedCheckOut: string;
-  numNights: number;
-  orderItems: OrderItem[];
-  stayTotal: number | null;
-}
-
-interface Room {
-  id: string;
-  name: string;
-  status: "VACANT" | "OCCUPIED";
-  nightlyRate: number | null;
-  activeStay: ActiveStay | null;
-  imageUrl?: string | null;
-}
-
-interface MenuItem {
-  id: string;
-  name: string;
-  price: string;
-  categoryId: string;
-}
-
-interface Category {
-  id: string;
-  name: string;
-}
-
-interface MenuData {
-  categories: Category[];
-  menuItems: MenuItem[];
-}
+/* ───────────────────────────── CONSTANTS ───────────────────────── */
 
 /* Curated hotel room ambient images — rotated per room index */
 const HOTEL_IMAGES = [
@@ -174,14 +129,7 @@ export default function RoomsPage() {
 
   /* ── QUERIES ──────────────────────────────────────────────────── */
 
-  const { data: rooms = [], isLoading: isRoomsLoading } = useQuery<Room[]>({
-    queryKey: ["rooms"],
-    queryFn: async () => {
-      const res = await fetch("/api/rooms");
-      if (!res.ok) throw new Error("Failed to load rooms list");
-      return res.json();
-    }
-  });
+  const { rooms, isRoomsLoading, menuData } = useRoomData();
 
   // Sync selectedRoom with fresh rooms query data (e.g. after mutations update database)
   useEffect(() => {
@@ -209,15 +157,6 @@ export default function RoomsPage() {
       } catch (e) {}
     }
   }, []);
-
-  const { data: menuData } = useQuery<MenuData>({
-    queryKey: ["pos-menu"],
-    queryFn: async () => {
-      const res = await fetch("/api/pos/menu");
-      if (!res.ok) throw new Error("Failed to load menu");
-      return res.json();
-    }
-  });
 
   /* ── MUTATIONS ────────────────────────────────────────────────── */
 

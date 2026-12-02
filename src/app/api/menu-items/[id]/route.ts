@@ -1,3 +1,4 @@
+import { getErrorStatus, getErrorMessage } from "@/lib/errors";
 import { requireRole } from "@/services/auth.service";
 import { Role } from "@/generated/prisma/client";
 import { updateMenuItem, deleteMenuItem } from "@/services/menu.service";
@@ -35,10 +36,10 @@ export async function PUT(
     const { name, price, categoryId, imageUrl } = result.data;
     const item = await updateMenuItem(caller.id, menuItemId, name, price, categoryId, imageUrl);
     return NextResponse.json(item);
-  } catch (error: any) {
-    const status = error.statusCode || 500;
+  } catch (error: unknown) {
+    const status = getErrorStatus(error) || 500;
     return NextResponse.json(
-      { error: error.message || "Internal Server Error" },
+      { error: getErrorMessage(error, "Internal Server Error") },
       { status }
     );
   }
@@ -58,10 +59,10 @@ export async function DELETE(
 
     const res = await deleteMenuItem(caller.id, menuItemId);
     return NextResponse.json(res);
-  } catch (error: any) {
-    const status = error.statusCode || 500;
+  } catch (error: unknown) {
+    const status = getErrorStatus(error) || 500;
     return NextResponse.json(
-      { error: error.message || "Internal Server Error" },
+      { error: getErrorMessage(error, "Internal Server Error") },
       { status }
     );
   }

@@ -1,3 +1,4 @@
+import { getErrorStatus, getErrorMessage } from "@/lib/errors";
 import { requireRole } from "@/services/auth.service";
 import { Role } from "@/generated/prisma/client";
 import { NextResponse } from "next/server";
@@ -69,10 +70,10 @@ export async function POST(request: Request) {
     const fileUrl = urlData.publicUrl;
 
     return NextResponse.json({ url: fileUrl });
-  } catch (error: any) {
-    const status = error.statusCode || 500;
+  } catch (error: unknown) {
+    const status = getErrorStatus(error) || 500;
     return NextResponse.json(
-      { error: error.message || "Upload failed" },
+      { error: getErrorMessage(error, "Upload failed") },
       { status }
     );
   }

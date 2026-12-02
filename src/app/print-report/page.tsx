@@ -4,10 +4,8 @@ import React, { useEffect, Suspense } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
 import { Loader2 } from "lucide-react";
-
-function rs(n: number) {
-  return `Rs. ${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
+import { formatRs as rs } from "@/lib/utils";
+import type { SalesReportResponse } from "@/services/reports.service";
 
 function PrintReportContent() {
   const searchParams = useSearchParams();
@@ -26,31 +24,13 @@ function PrintReportContent() {
     enabled: tab === "daily",
   });
 
-  const sales = useQuery<any>({
+  const sales = useQuery<SalesReportResponse>({
     queryKey: ["print-report-sales", startDate, endDate],
     queryFn: async () => {
       const r = await fetch(`/api/reports/sales?${params}`);
       return r.json();
     },
     enabled: tab === "sales",
-  });
-
-  const cogs = useQuery<any>({
-    queryKey: ["print-report-cogs", startDate, endDate],
-    queryFn: async () => {
-      const r = await fetch(`/api/reports/cogs?${params}`);
-      return r.json();
-    },
-    enabled: tab === "cogs",
-  });
-
-  const items = useQuery<any>({
-    queryKey: ["print-report-items", startDate, endDate],
-    queryFn: async () => {
-      const r = await fetch(`/api/reports/item-wise-sales?${params}`);
-      return r.json();
-    },
-    enabled: tab === "items",
   });
 
   const purchases = useQuery<any>({
@@ -107,36 +87,21 @@ function PrintReportContent() {
     enabled: tab === "rooms",
   });
 
-  const profit = useQuery<any>({
-    queryKey: ["print-report-profit", startDate, endDate],
-    queryFn: async () => {
-      const r = await fetch(`/api/reports/profit-summary?${params}`);
-      return r.json();
-    },
-    enabled: tab === "profit",
-  });
-
   const isLoading =
     (tab === "daily" && daily.isLoading) ||
     (tab === "sales" && sales.isLoading) ||
-    (tab === "cogs" && cogs.isLoading) ||
-    (tab === "items" && items.isLoading) ||
     (tab === "purchases" && purchases.isLoading) ||
     (tab === "expenses" && expenses.isLoading) ||
     (tab === "credit" && (credit.isLoading || creditDetails.isLoading)) ||
-    (tab === "rooms" && (rooms.isLoading || roomDetails.isLoading)) ||
-    (tab === "profit" && profit.isLoading);
+    (tab === "rooms" && (rooms.isLoading || roomDetails.isLoading));
 
   const dataReady =
     (tab === "daily" && daily.data) ||
     (tab === "sales" && sales.data) ||
-    (tab === "cogs" && cogs.data) ||
-    (tab === "items" && items.data) ||
     (tab === "purchases" && purchases.data) ||
     (tab === "expenses" && expenses.data) ||
     (tab === "credit" && credit.data && creditDetails.data) ||
-    (tab === "rooms" && rooms.data && roomDetails.data) ||
-    (tab === "profit" && profit.data);
+    (tab === "rooms" && rooms.data && roomDetails.data);
 
   useEffect(() => {
     if (dataReady && !isLoading) {
@@ -162,13 +127,10 @@ function PrintReportContent() {
   const reportTitles: Record<string, string> = {
     daily: "Daily Sales Summary Report",
     sales: "Sales Performance Report",
-    cogs: "Cost of Goods Sold (COGS) Report",
-    items: "Item-Wise Performance Report",
     purchases: "Acquisition Purchase Cost Report",
     expenses: "Operating Expenses Ledger (Non-Saleable Overhead)",
     credit: "Accounts Receivable Credit Ledger",
     rooms: "Room Occupancy & Status Report",
-    profit: "Profit & Loss Income Statement",
   };
 
   return (
@@ -256,106 +218,29 @@ function PrintReportContent() {
       {/* MONTHLY / MULTI-RANGE SALES */}
       {tab === "sales" && sales.data?.summary && (
         <div className="space-y-6">
-          <div className="grid grid-cols-3 gap-4 mb-4 border border-black p-4">
+          <div className="grid grid-cols-4 gap-4 mb-4 border border-black p-4">
             <div>
-              <span className="text-[9px] uppercase font-bold text-gray-500 block">Overall Sales</span>
+              <span className="text-[9px] uppercase font-bold text-gray-500 block">Total Sales</span>
               <span className="text-sm font-bold font-mono">{rs(sales.data.summary.totalSales)}</span>
             </div>
             <div>
-              <span className="text-[9px] uppercase font-bold text-gray-500 block">Overall Expenses</span>
+              <span className="text-[9px] uppercase font-bold text-gray-500 block">Credit Sales</span>
+              <span className="text-sm font-bold font-mono">{rs(sales.data.summary.creditSales)}</span>
+              <span className="text-[9px] text-gray-500 block">Still Due: {rs(sales.data.summary.creditStillDue)}</span>
+            </div>
+            <div>
+              <span className="text-[9px] uppercase font-bold text-gray-500 block">Expenses</span>
               <span className="text-sm font-bold font-mono text-red-700">- {rs(sales.data.summary.totalExpenses)}</span>
+              <span className="text-[9px] text-gray-500 block">
+                Purchases: {rs(sales.data.summary.purchaseExpenses)} · Op: {rs(sales.data.summary.operationalExpenses)}
+              </span>
             </div>
             <div>
-              <span className="text-[9px] uppercase font-bold text-gray-500 block">Net Operating Balance</span>
-              <span className="text-sm font-bold font-mono">{rs(sales.data.summary.netProfit)}</span>
+              <span className="text-[9px] uppercase font-bold text-gray-500 block">Net Profit</span>
+              <span className="text-sm font-bold font-mono">
+                {rs(sales.data.summary.accountingNetProfit ?? sales.data.summary.netProfit)}
+              </span>
             </div>
-          </div>
-
-          <div className="grid grid-cols-3 gap-4 mb-4 border border-black p-4">
-            <div>
-              <span className="text-[9px] uppercase font-bold text-gray-500 block">Quick Sell Sales</span>
-              <span className="text-sm font-bold font-mono">{rs(sales.data.summary.quickSales)}</span>
-            </div>
-            <div>
-              <span className="text-[9px] uppercase font-bold text-gray-500 block">Table Dine-in Sales</span>
-              <span className="text-sm font-bold font-mono">{rs(sales.data.summary.tableSales)}</span>
-            </div>
-            <div>
-              <span className="text-[9px] uppercase font-bold text-gray-500 block">Room/Stay Sales</span>
-              <span className="text-sm font-bold font-mono">{rs(sales.data.summary.roomSales)}</span>
-            </div>
-          </div>
-
-          <div>
-            <h3 className="text-xs font-bold uppercase mb-2">Revenue & Expense Accounting Breakdown</h3>
-            <table className="w-full border-collapse border border-black text-xs text-left">
-              <thead>
-                <tr className="border-b border-black bg-gray-100 font-bold uppercase">
-                  <th className="border-r border-black p-2">Financial Category / Stream</th>
-                  <th className="border-r border-black p-2 text-right">Accounting Code</th>
-                  <th className="border-r border-black p-2 text-right">Share / Ratio (%)</th>
-                  <th className="p-2 text-right">Amount (NPR)</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr className="border-b border-gray-300">
-                  <td className="border-r border-black p-2 font-semibold">POS Quick Sell Revenue</td>
-                  <td className="border-r border-black p-2 text-right font-mono">REV-QSELL</td>
-                  <td className="border-r border-black p-2 text-right font-mono">
-                    {sales.data.summary.totalSales > 0
-                      ? `${((sales.data.summary.quickSales / sales.data.summary.totalSales) * 100).toFixed(1)}%`
-                      : "0.0%"}
-                  </td>
-                  <td className="p-2 text-right font-mono">{rs(sales.data.summary.quickSales)}</td>
-                </tr>
-                <tr className="border-b border-gray-300">
-                  <td className="border-r border-black p-2 font-semibold">Table Dine-in Revenue</td>
-                  <td className="border-r border-black p-2 text-right font-mono">REV-TDINE</td>
-                  <td className="border-r border-black p-2 text-right font-mono">
-                    {sales.data.summary.totalSales > 0
-                      ? `${((sales.data.summary.tableSales / sales.data.summary.totalSales) * 100).toFixed(1)}%`
-                      : "0.0%"}
-                  </td>
-                  <td className="p-2 text-right font-mono">{rs(sales.data.summary.tableSales)}</td>
-                </tr>
-                <tr className="border-b border-black">
-                  <td className="border-r border-black p-2 font-semibold">Rooms Lodging Revenue</td>
-                  <td className="border-r border-black p-2 text-right font-mono">REV-ROOM</td>
-                  <td className="border-r border-black p-2 text-right font-mono">
-                    {sales.data.summary.totalSales > 0
-                      ? `${((sales.data.summary.roomSales / sales.data.summary.totalSales) * 100).toFixed(1)}%`
-                      : "0.0%"}
-                  </td>
-                  <td className="p-2 text-right font-mono">{rs(sales.data.summary.roomSales)}</td>
-                </tr>
-                <tr className="font-bold bg-gray-200 border-b border-black">
-                  <td className="border-r border-black p-2">Total Gross Receipts</td>
-                  <td className="border-r border-black p-2 text-right font-mono">REV-TOTAL</td>
-                  <td className="border-r border-black p-2 text-right font-mono">100.0%</td>
-                  <td className="p-2 text-right font-mono">{rs(sales.data.summary.totalSales)}</td>
-                </tr>
-                <tr className="border-b border-black">
-                  <td className="border-r border-black p-2 font-semibold">Purchases & Operational Expenses</td>
-                  <td className="border-r border-black p-2 text-right font-mono">EXP-PURCH</td>
-                  <td className="border-r border-black p-2 text-right font-mono">
-                    {sales.data.summary.totalSales > 0
-                      ? `${((sales.data.summary.totalExpenses / sales.data.summary.totalSales) * 100).toFixed(1)}%`
-                      : "-"}
-                  </td>
-                  <td className="p-2 text-right font-mono text-red-700">- {rs(sales.data.summary.totalExpenses)}</td>
-                </tr>
-                <tr className="font-bold bg-gray-100">
-                  <td className="border-r border-black p-2">Net Operating Balance</td>
-                  <td className="border-r border-black p-2 text-right font-mono">NET-BALANCE</td>
-                  <td className="border-r border-black p-2 text-right font-mono">
-                    {sales.data.summary.totalSales > 0
-                      ? `${((sales.data.summary.netProfit / sales.data.summary.totalSales) * 100).toFixed(1)}%`
-                      : "0.0%"}
-                  </td>
-                  <td className="p-2 text-right font-mono">{rs(sales.data.summary.netProfit)}</td>
-                </tr>
-              </tbody>
-            </table>
           </div>
 
           {sales.data.dailyBreakdown && sales.data.dailyBreakdown.length > 0 && (
@@ -365,16 +250,24 @@ function PrintReportContent() {
                 <thead>
                   <tr className="border-b border-black bg-gray-100 font-bold uppercase">
                     <th className="border-r border-black p-2">Date</th>
-                    <th className="border-r border-black p-2 text-right">Quick Sell (NPR)</th>
-                    <th className="border-r border-black p-2 text-right">Table Dine-in (NPR)</th>
-                    <th className="border-r border-black p-2 text-right">Room Stay (NPR)</th>
-                    <th className="border-r border-black p-2 text-right">Total Sales (NPR)</th>
-                    <th className="border-r border-black p-2 text-right">Expenses (NPR)</th>
-                    <th className="p-2 text-right">Net Balance (NPR)</th>
+                    <th className="border-r border-black p-2 text-right">Quick Sell</th>
+                    <th className="border-r border-black p-2 text-right">Table Dine-in</th>
+                    <th className="border-r border-black p-2 text-right">Room Stay</th>
+                    <th className="border-r border-black p-2 text-right">Total Sales</th>
+                    <th className="border-r border-black p-2 text-right">Expenses</th>
+                    {sales.data.summary.cogs !== null ? (
+                      <>
+                        <th className="border-r border-black p-2 text-right">COGS</th>
+                        <th className="border-r border-black p-2 text-right">Gross Profit</th>
+                        <th className="p-2 text-right">Net Profit</th>
+                      </>
+                    ) : (
+                      <th className="p-2 text-right">Net Balance</th>
+                    )}
                   </tr>
                 </thead>
                 <tbody>
-                  {sales.data.dailyBreakdown.map((row: any) => (
+                  {sales.data.dailyBreakdown.map((row) => (
                     <tr key={row.date} className="border-b border-gray-300">
                       <td className="border-r border-black p-2 font-mono font-medium">{row.date}</td>
                       <td className="border-r border-black p-2 text-right font-mono">{rs(row.quickSales)}</td>
@@ -384,7 +277,15 @@ function PrintReportContent() {
                       <td className="border-r border-black p-2 text-right font-mono text-red-700">
                         {row.totalExpenses > 0 ? `- ${rs(row.totalExpenses)}` : rs(0)}
                       </td>
-                      <td className="p-2 text-right font-mono font-bold">{rs(row.netProfit)}</td>
+                      {sales.data.summary.cogs !== null ? (
+                        <>
+                          <td className="border-r border-black p-2 text-right font-mono">{rs(row.cogs ?? 0)}</td>
+                          <td className="border-r border-black p-2 text-right font-mono">{rs(row.grossProfit ?? 0)}</td>
+                          <td className="p-2 text-right font-mono font-bold">{rs(row.accountingNetProfit ?? 0)}</td>
+                        </>
+                      ) : (
+                        <td className="p-2 text-right font-mono font-bold">{rs(row.netProfit)}</td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -396,101 +297,20 @@ function PrintReportContent() {
                     <td className="border-r border-black p-2 text-right font-mono">{rs(sales.data.summary.roomSales)}</td>
                     <td className="border-r border-black p-2 text-right font-mono">{rs(sales.data.summary.totalSales)}</td>
                     <td className="border-r border-black p-2 text-right font-mono text-red-700">- {rs(sales.data.summary.totalExpenses)}</td>
-                    <td className="p-2 text-right font-mono">{rs(sales.data.summary.netProfit)}</td>
+                    {sales.data.summary.cogs !== null ? (
+                      <>
+                        <td className="border-r border-black p-2 text-right font-mono">{rs(sales.data.summary.cogs)}</td>
+                        <td className="border-r border-black p-2 text-right font-mono">{rs(sales.data.summary.grossProfit ?? 0)}</td>
+                        <td className="p-2 text-right font-mono">{rs(sales.data.summary.accountingNetProfit ?? 0)}</td>
+                      </>
+                    ) : (
+                      <td className="p-2 text-right font-mono">{rs(sales.data.summary.netProfit)}</td>
+                    )}
                   </tr>
                 </tfoot>
               </table>
             </div>
           )}
-        </div>
-      )}
-
-      {/* COGS */}
-      {tab === "cogs" && cogs.data && (
-        <div className="space-y-6">
-          <div className="border border-black p-4 inline-block mb-4">
-            <span className="text-[9px] uppercase font-bold text-gray-500 block">Total Cost of Goods Sold (COGS)</span>
-            <span className="text-sm font-bold font-mono">{rs(cogs.data.totalCogs)}</span>
-          </div>
-
-          <table className="w-full border-collapse border border-black text-xs text-left">
-            <thead>
-              <tr className="border-b border-black bg-gray-100 font-bold uppercase">
-                <th className="border-r border-black p-2">Menu Item Name</th>
-                <th className="border-r border-black p-2 text-right">Unit Recipe Cost</th>
-                <th className="border-r border-black p-2 text-right">Quantity Sold</th>
-                <th className="p-2 text-right">Subtotal COGS (NPR)</th>
-              </tr>
-            </thead>
-            <tbody>
-              {cogs.data.items.map((item: any) => (
-                <tr key={item.menuItemId} className="border-b border-gray-300">
-                  <td className="border-r border-black p-2 font-semibold">{item.name}</td>
-                  <td className="border-r border-black p-2 text-right font-mono">{rs(item.costPerUnit)}</td>
-                  <td className="border-r border-black p-2 text-right font-mono">{item.qty}</td>
-                  <td className="p-2 text-right font-mono font-bold text-red-700">{rs(item.subtotalCogs)}</td>
-                </tr>
-              ))}
-              {cogs.data.items.length === 0 && (
-                <tr>
-                  <td colSpan={4} className="py-8 text-center text-gray-500 italic">No items sold matching range.</td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {/* ITEM-WISE SALES */}
-      {tab === "items" && items.data && (
-        <div className="space-y-8">
-          <div>
-            <h3 className="text-sm font-bold uppercase mb-2">Top 5 Best Sellers</h3>
-            <table className="w-full border-collapse border border-black text-xs text-left">
-              <thead>
-                <tr className="border-b border-black bg-gray-100 font-bold uppercase">
-                  <th className="border-r border-black p-2 w-12 text-center">Rank</th>
-                  <th className="border-r border-black p-2">Item Name</th>
-                  <th className="border-r border-black p-2 text-right">Quantity Sold</th>
-                  <th className="p-2 text-right">Revenue (NPR)</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.data.bestSellers.map((item: any, idx: number) => (
-                  <tr key={item.name} className="border-b border-gray-300">
-                    <td className="border-r border-black p-2 text-center font-bold font-mono">{idx + 1}</td>
-                    <td className="border-r border-black p-2 font-semibold">{item.name}</td>
-                    <td className="border-r border-black p-2 text-right font-mono">{item.qty}</td>
-                    <td className="p-2 text-right font-mono">{rs(item.revenue)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          <div>
-            <h3 className="text-sm font-bold uppercase mb-2">Top 5 Slow Movers</h3>
-            <table className="w-full border-collapse border border-black text-xs text-left">
-              <thead>
-                <tr className="border-b border-black bg-gray-100 font-bold uppercase">
-                  <th className="border-r border-black p-2 w-12 text-center">Rank</th>
-                  <th className="border-r border-black p-2">Item Name</th>
-                  <th className="border-r border-black p-2 text-right">Quantity Sold</th>
-                  <th className="p-2 text-right">Revenue (NPR)</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.data.slowSellers.map((item: any, idx: number) => (
-                  <tr key={item.name} className="border-b border-gray-300">
-                    <td className="border-r border-black p-2 text-center font-bold font-mono">{idx + 1}</td>
-                    <td className="border-r border-black p-2 font-semibold">{item.name}</td>
-                    <td className="border-r border-black p-2 text-right font-mono">{item.qty}</td>
-                    <td className="p-2 text-right font-mono">{rs(item.revenue)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
         </div>
       )}
 
@@ -664,85 +484,6 @@ function PrintReportContent() {
                   <td className="p-2 text-right font-mono">{rs(Number(r.nightlyRate || 0))}</td>
                 </tr>
               ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {/* PROFIT SUMMARY */}
-      {tab === "profit" && profit.data && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-4 gap-4 mb-4 border border-black p-4">
-            <div>
-              <span className="text-[9px] uppercase font-bold text-gray-500 block">Total Revenue</span>
-              <span className="text-sm font-bold font-mono">{rs(profit.data.totalSales)}</span>
-            </div>
-            <div>
-              <span className="text-[9px] uppercase font-bold text-gray-500 block">Cost of Goods Sold (COGS)</span>
-              <span className="text-sm font-bold font-mono">{rs(profit.data.cogs)}</span>
-            </div>
-            <div>
-              <span className="text-[9px] uppercase font-bold text-gray-500 block">Gross Profit</span>
-              <span className="text-sm font-bold font-mono">{rs(profit.data.grossProfit)}</span>
-            </div>
-            <div>
-              <span className="text-[9px] uppercase font-bold text-gray-500 block">Net Profit</span>
-              <span className="text-sm font-bold font-mono">{rs(profit.data.netProfit)}</span>
-            </div>
-          </div>
-
-          <table className="w-full border-collapse border border-black text-xs text-left">
-            <thead>
-              <tr className="border-b border-black bg-gray-100 font-bold uppercase">
-                <th className="border-r border-black p-2">Financial Item Line</th>
-                <th className="border-r border-black p-2 text-right">Accounting Code</th>
-                <th className="p-2 text-right">Amount (NPR)</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr className="border-b border-gray-300">
-                <td className="border-r border-black p-2 font-semibold">Gross Operating Revenue</td>
-                <td className="border-r border-black p-2 text-right font-mono">PL-REV</td>
-                <td className="p-2 text-right font-mono font-bold text-green-700">{rs(profit.data.totalSales)}</td>
-              </tr>
-              <tr className="border-b border-gray-300">
-                <td className="border-r border-black p-2 font-semibold">Cost of Goods Sold (COGS)</td>
-                <td className="border-r border-black p-2 text-right font-mono">PL-COGS</td>
-                <td className="p-2 text-right font-mono font-bold text-red-700">- {rs(profit.data.cogs)}</td>
-              </tr>
-              <tr className="border-b border-black bg-gray-100 font-bold">
-                <td className="border-r border-black p-2">Gross Operating Profit</td>
-                <td className="border-r border-black p-2 text-right font-mono">PL-GPROFIT</td>
-                <td className="p-2 text-right font-mono">{rs(profit.data.grossProfit)}</td>
-              </tr>
-              <tr className="border-b border-gray-300">
-                <td className="border-r border-black p-2 font-semibold">Gross Margin (%)</td>
-                <td className="border-r border-black p-2 text-right font-mono">PL-GMARGIN</td>
-                <td className="p-2 text-right font-mono font-bold">
-                  {profit.data.totalSales > 0
-                    ? `${((profit.data.grossProfit / profit.data.totalSales) * 100).toFixed(2)}%`
-                    : "0.00%"}
-                </td>
-              </tr>
-              <tr className="border-b border-gray-300">
-                <td className="border-r border-black p-2 font-semibold">Operating Losses (Write-offs)</td>
-                <td className="border-r border-black p-2 text-right font-mono">PL-LOSS</td>
-                <td className="p-2 text-right font-mono font-bold text-red-700">- {rs(profit.data.writeOffs)}</td>
-              </tr>
-              <tr className="border-b border-black bg-gray-100 font-bold">
-                <td className="border-r border-black p-2">Net Profit</td>
-                <td className="border-r border-black p-2 text-right font-mono">PL-NPROFIT</td>
-                <td className="p-2 text-right font-mono font-bold">{rs(profit.data.netProfit)}</td>
-              </tr>
-              <tr className="font-bold bg-gray-200">
-                <td className="border-r border-black p-2">Net Margin (%)</td>
-                <td className="border-r border-black p-2 text-right font-mono">PL-NMARGIN</td>
-                <td className="p-2 text-right font-mono">
-                  {profit.data.totalSales > 0
-                    ? `${((profit.data.netProfit / profit.data.totalSales) * 100).toFixed(2)}%`
-                    : "0.00%"}
-                </td>
-              </tr>
             </tbody>
           </table>
         </div>
