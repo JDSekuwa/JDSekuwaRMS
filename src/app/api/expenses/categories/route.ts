@@ -1,3 +1,4 @@
+import { getErrorStatus, getErrorMessage } from "@/lib/errors";
 import { requireRole } from "@/services/auth.service";
 import { listExpenseCategories, createExpenseCategory } from "@/services/expense.service";
 import { Role } from "@/generated/prisma/client";
@@ -14,10 +15,10 @@ export async function GET() {
     await requireRole([Role.ADMIN, Role.SUPER_ADMIN]);
     const categories = await listExpenseCategories();
     return NextResponse.json(categories);
-  } catch (error: any) {
-    const status = error.statusCode || 500;
+  } catch (error: unknown) {
+    const status = getErrorStatus(error) || 500;
     return NextResponse.json(
-      { error: error.message || "Internal Server Error" },
+      { error: getErrorMessage(error, "Internal Server Error") },
       { status }
     );
   }
@@ -39,10 +40,10 @@ export async function POST(request: NextRequest) {
     const { name, description } = parseResult.data;
     const category = await createExpenseCategory(name, description, profile.id);
     return NextResponse.json(category, { status: 201 });
-  } catch (error: any) {
-    const status = error.statusCode || 500;
+  } catch (error: unknown) {
+    const status = getErrorStatus(error) || 500;
     return NextResponse.json(
-      { error: error.message || "Internal Server Error" },
+      { error: getErrorMessage(error, "Internal Server Error") },
       { status }
     );
   }

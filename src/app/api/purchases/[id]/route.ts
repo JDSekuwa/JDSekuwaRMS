@@ -1,3 +1,4 @@
+import { getErrorStatus, getErrorMessage } from "@/lib/errors";
 import { requireRole } from "@/services/auth.service";
 import { getPurchase, updatePurchase, deletePurchase } from "@/services/purchase.service";
 import { Role } from "@/generated/prisma/client";
@@ -21,10 +22,10 @@ export async function GET(
     const resolvedParams = await params;
     const purchase = await getPurchase(resolvedParams.id, profile.id);
     return NextResponse.json(purchase);
-  } catch (error: any) {
-    const status = error.statusCode || (error.message?.includes("not found") ? 444 : 500);
+  } catch (error: unknown) {
+    const status = getErrorStatus(error) || (getErrorMessage(error)?.includes("not found") ? 444 : 500);
     return NextResponse.json(
-      { error: error.message || "Internal Server Error" },
+      { error: getErrorMessage(error, "Internal Server Error") },
       { status: status === 444 ? 404 : status }
     );
   }
@@ -54,10 +55,10 @@ export async function PUT(
     serverCache.invalidate("dashboard");
 
     return NextResponse.json(updated);
-  } catch (error: any) {
-    const status = error.statusCode || (error.message?.includes("not found") ? 404 : 500);
+  } catch (error: unknown) {
+    const status = getErrorStatus(error) || (getErrorMessage(error)?.includes("not found") ? 404 : 500);
     return NextResponse.json(
-      { error: error.message || "Internal Server Error" },
+      { error: getErrorMessage(error, "Internal Server Error") },
       { status }
     );
   }
@@ -77,10 +78,10 @@ export async function DELETE(
     serverCache.invalidate("dashboard");
 
     return NextResponse.json(res);
-  } catch (error: any) {
-    const status = error.statusCode || (error.message?.includes("not found") ? 404 : 500);
+  } catch (error: unknown) {
+    const status = getErrorStatus(error) || (getErrorMessage(error)?.includes("not found") ? 404 : 500);
     return NextResponse.json(
-      { error: error.message || "Internal Server Error" },
+      { error: getErrorMessage(error, "Internal Server Error") },
       { status }
     );
   }

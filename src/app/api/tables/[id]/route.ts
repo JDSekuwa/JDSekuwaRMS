@@ -1,3 +1,4 @@
+import { getErrorStatus, getErrorMessage } from "@/lib/errors";
 import { requireRole } from "@/services/auth.service";
 import { prisma } from "@/lib/prisma";
 import { Role } from "@/generated/prisma/client";
@@ -44,10 +45,10 @@ export async function GET(
     }
 
     return NextResponse.json(table);
-  } catch (error: any) {
-    const status = error.statusCode || 500;
+  } catch (error: unknown) {
+    const status = getErrorStatus(error) || 500;
     return NextResponse.json(
-      { error: error.message || "Internal Server Error" },
+      { error: getErrorMessage(error, "Internal Server Error") },
       { status }
     );
   }
@@ -77,10 +78,10 @@ export async function PUT(
     const { name, imageUrl } = result.data;
     const table = await updateTable(caller.id, id, name, imageUrl);
     return NextResponse.json(table);
-  } catch (error: any) {
-    const status = error.statusCode || 500;
+  } catch (error: unknown) {
+    const status = getErrorStatus(error) || 500;
     return NextResponse.json(
-      { error: error.message || "Internal Server Error" },
+      { error: getErrorMessage(error, "Internal Server Error") },
       { status }
     );
   }
@@ -100,10 +101,10 @@ export async function DELETE(
 
     const result = await deleteTable(caller.id, id);
     return NextResponse.json(result);
-  } catch (error: any) {
-    const status = error.statusCode || 500;
+  } catch (error: unknown) {
+    const status = getErrorStatus(error) || 500;
     return NextResponse.json(
-      { error: error.message || "Internal Server Error" },
+      { error: getErrorMessage(error, "Internal Server Error") },
       { status }
     );
   }

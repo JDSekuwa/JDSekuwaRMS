@@ -1,3 +1,4 @@
+import { getErrorStatus, getErrorMessage } from "@/lib/errors";
 import { requireRole } from "@/services/auth.service";
 import { getLastPurchaseForItem } from "@/services/inventory.service";
 import { Role } from "@/generated/prisma/client";
@@ -18,10 +19,10 @@ export async function GET(
     }
 
     return NextResponse.json(lastPurchase);
-  } catch (error: any) {
-    const status = error.statusCode || 500;
+  } catch (error: unknown) {
+    const status = getErrorStatus(error) || 500;
     return NextResponse.json(
-      { error: error.message || "Failed to fetch last purchase details" },
+      { error: getErrorMessage(error, "Failed to fetch last purchase details") },
       { status }
     );
   }

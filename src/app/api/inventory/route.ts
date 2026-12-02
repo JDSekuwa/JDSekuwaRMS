@@ -1,7 +1,7 @@
 import { getCurrentProfile, requireRole } from "@/services/auth.service";
 import { getInventoryList } from "@/services/inventory.service";
 import { getPaginationParams, paginateResults } from "@/lib/pagination";
-import { UnauthenticatedError } from "@/lib/errors";
+import { UnauthenticatedError, getErrorStatus, getErrorMessage, getErrorCode } from "@/lib/errors";
 import { Role, Unit } from "@/generated/prisma/client";
 import { NextResponse } from "next/server";
 import { superuserPrisma } from "@/lib/prisma";
@@ -27,10 +27,10 @@ export async function GET(request: Request) {
     serverCache.set(cacheKey, result, 5); // Cache inventory lists for 5 seconds
 
     return NextResponse.json(result);
-  } catch (error: any) {
-    const status = error.statusCode || 500;
+  } catch (error: unknown) {
+    const status = getErrorStatus(error) || 500;
     return NextResponse.json(
-      { error: error.message || "Internal Server Error" },
+      { error: getErrorMessage(error, "Internal Server Error") },
       { status }
     );
   }
@@ -74,16 +74,16 @@ export async function POST(request: Request) {
     serverCache.invalidate("dashboard");
 
     return NextResponse.json(newItem);
-  } catch (error: any) {
-    if (error.code === "P2002") {
+  } catch (error: unknown) {
+    if (getErrorCode(error) === "P2002") {
       return NextResponse.json(
         { error: `A raw item named "${name}" already exists. Please choose a different name.` },
         { status: 400 }
       );
     }
-    const status = error.statusCode || 500;
+    const status = getErrorStatus(error) || 500;
     return NextResponse.json(
-      { error: error.message || "Failed to create raw item." },
+      { error: getErrorMessage(error, "Failed to create raw item.") },
       { status }
     );
   }

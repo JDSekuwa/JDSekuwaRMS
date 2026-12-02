@@ -1,8 +1,10 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/lib/auth-context";
+import { useInventoryData } from "@/hooks/use-inventory-data";
+import type { InventoryItem } from "@/components/inventory/inventory-types";
 import { PageHeader } from "@/components/ui/page-header";
 import { DataTable, TableColumn } from "@/components/ui/data-table";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -23,45 +25,6 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { SearchableSelect } from "@/components/ui/searchable-select";
-
-interface InventoryItem {
-  id: string;
-  name: string;
-  unit: string;
-  currentStock: number;
-  minThreshold: number;
-  costPrice: number | null;
-}
-
-interface MenuItem {
-  id: string;
-  name: string;
-  price: number;
-  category: {
-    name: string;
-  };
-}
-
-interface RecipeLine {
-  id: string;
-  rawItemId: string;
-  qtyPerUnit: number;
-  rawItem: {
-    id: string;
-    name: string;
-    unit: string;
-    costPrice: number | null;
-  };
-}
-
-interface RecipeData {
-  recipe: {
-    id: string;
-    menuItemId: string;
-    lines: RecipeLine[];
-  } | null;
-  costPerUnit: number | null;
-}
 
 export default function InventoryPage() {
   const { role } = useAuth();
@@ -118,46 +81,26 @@ export default function InventoryPage() {
   const [limit, setLimit] = useState(10);
   const [searchQuery, setSearchQuery] = useState("");
 
-  // 1. Query raw items list
-  const { data: paginatedData, isLoading: isInvLoading } = useQuery<{ data: InventoryItem[]; pagination: any }>({
-    queryKey: ["inventory", page, limit, searchQuery],
-    queryFn: async () => {
-      const res = await fetch(`/api/inventory?page=${page}&limit=${limit}&search=${encodeURIComponent(searchQuery)}`);
-      if (!res.ok) throw new Error("Failed to load inventory");
-      return res.json();
-    },
-    placeholderData: keepPreviousData,
-  });
-  const inventory = paginatedData?.data || [];
-  const pagination = paginatedData?.pagination;
-
-  // 1.5. Query all raw items for Recipe Builder (bypass pagination, up to 1000 items)
-  const { data: allRawItems = [] } = useQuery<InventoryItem[]>({
-    queryKey: ["all-raw-items"],
-    queryFn: async () => {
-      const res = await fetch("/api/inventory?page=1&limit=1000");
-      if (!res.ok) throw new Error("Failed to load all inventory items");
-      const result = await res.json();
-      return result.data || [];
-    },
-    enabled: (recipeModalOpen || editModalOpen) && isAdmin
-  });
-
-  // Query last purchase snapshot for Smart Reorder
-  const { data: lastPurchaseData, isLoading: isLastPurchaseLoading } = useQuery<{
-    qty: number;
-    unitCost: number;
-    supplierName: string | null;
-    purchasedAt: string;
-    notFound?: boolean;
-  }>({
-    queryKey: ["last-purchase", reorderItem?.id],
-    queryFn: async () => {
-      const res = await fetch(`/api/inventory/${reorderItem?.id}/last-purchase`);
-      if (!res.ok) throw new Error("Failed to load last purchase details");
-      return res.json();
-    },
-    enabled: !!reorderItem?.id && reorderModalOpen && isAdmin,
+  const {
+    inventory,
+    pagination,
+    isInvLoading,
+    allRawItems,
+    lastPurchaseData,
+    isLastPurchaseLoading,
+    menuItems,
+    recipeData,
+    isRecipeLoading,
+  } = useInventoryData({
+    page,
+    limit,
+    searchQuery,
+    isAdmin,
+    recipeModalOpen,
+    editModalOpen,
+    reorderItemId: reorderItem?.id,
+    reorderModalOpen,
+    selectedMenuId,
   });
 
   // Pre-fill Reorder fields when lastPurchaseData loads
@@ -169,39 +112,19 @@ export default function InventoryPage() {
     }
   }, [lastPurchaseData]);
 
-  // 2. Query menu items list (only for Admin/SuperAdmin for recipe building)
-  const { data: menuItems = [] } = useQuery<MenuItem[]>({
-    queryKey: ["menu-items"],
-    queryFn: async () => {
-      const res = await fetch("/api/menu-items");
-      if (!res.ok) throw new Error("Failed to load menu items");
-      return res.json();
-    },
-    enabled: isAdmin
-  });
-
-  // 3. Query selected menu item's recipe details
-  const { data: recipeData, isLoading: isRecipeLoading } = useQuery<RecipeData>({
-    queryKey: ["recipe", selectedMenuId],
-    queryFn: async () => {
-      const res = await fetch(`/api/menu-items/${selectedMenuId}/recipe`);
-      if (!res.ok) throw new Error("Failed to load recipe details");
-      return res.json();
-    },
-    enabled: !!selectedMenuId && isAdmin,
-    onSuccess: (data: RecipeData) => {
-      if (data?.recipe?.lines) {
-        setRecipeLines(
-          data.recipe.lines.map((l) => ({
-            rawItemId: l.rawItemId,
-            qtyPerUnit: Number(l.qtyPerUnit)
-          }))
-        );
-      } else {
-        setRecipeLines([]);
-      }
+  // Sync recipeLines when recipeData loads
+  useEffect(() => {
+    if (recipeData?.recipe?.lines) {
+      setRecipeLines(
+        recipeData.recipe.lines.map((l) => ({
+          rawItemId: l.rawItemId,
+          qtyPerUnit: Number(l.qtyPerUnit),
+        }))
+      );
+    } else if (recipeData) {
+      setRecipeLines([]);
     }
-  } as any);
+  }, [recipeData]);
 
   // Mutation: Create raw item
   const createRawMutation = useMutation({

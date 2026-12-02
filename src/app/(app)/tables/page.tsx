@@ -1,10 +1,12 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { createBrowserClient } from "@supabase/ssr";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/lib/auth-context";
 import { useQzTray } from "@/hooks/use-qz-tray";
+import { useTableData } from "@/hooks/use-table-data";
+import { TableGrid } from "@/components/tables/table-grid";
+import type { TableSummary, CartItem, MenuItem } from "@/components/tables/table-types";
 import { MenuItemPicker } from "@/components/pos/menu-item-picker";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -33,104 +35,12 @@ import {
   Sparkles
 } from "lucide-react";
 
-/* ───────────────────────────── TYPES ───────────────────────────── */
-
-interface TableSummary {
-  id: string;
-  name: string;
-  status: "VACANT" | "OCCUPIED" | "RESERVED";
-  currentTag: string | null;
-  version: number;
-  openOrderTotal: number;
-  imageUrl?: string | null;
-}
-
-interface MenuItem {
-  id: string;
-  name: string;
-  price: string;
-  categoryId: string;
-  imageUrl?: string | null;
-}
-
-interface Category {
-  id: string;
-  name: string;
-  isKitchen: boolean;
-}
-
-interface MenuData {
-  categories: Category[];
-  menuItems: MenuItem[];
-}
-
-interface OrderItemPayload {
-  id: string;
-  qty: number;
-  unitPrice: string;
-  isVoid: boolean;
-  menuItem: MenuItem;
-}
-
-interface TableOrderPayload {
-  id: string;
-  status: "OPEN" | "CLOSED" | "VOIDED";
-  version: number;
-  openedAt: string;
-  openedById: string;
-  items: OrderItemPayload[];
-}
-
-interface TableDetail {
-  id: string;
-  name: string;
-  status: "VACANT" | "OCCUPIED" | "RESERVED";
-  currentTag: string | null;
-  version: number;
-  orders: TableOrderPayload[];
-}
-
-interface CartItem {
-  menuItemId: string;
-  name: string;
-  price: number;
-  qty: number;
-}
-
-interface ReceiptItem {
-  id: string;
-  name: string;
-  qty: number;
-  unitPrice: number;
-  total: number;
-}
-
-interface ReceiptPayload {
-  id: string;
-  type: "TABLE_ORDER" | "QUICK_SALE";
-  tableName: string | null;
-  tag: string | null;
-  cashierName: string;
-  openedAt: string;
-  closedAt: string | null;
-  paymentType: string | null;
-  subtotal: number;
-  discount: number;
-  total: number;
-  items: ReceiptItem[];
-}
-
 /* ═══════════════════════════ COMPONENT ══════════════════════════ */
 
 export default function TablesPage() {
   const { role } = useAuth();
   const queryClient = useQueryClient();
   const isAdmin = role === "ADMIN" || role === "SUPER_ADMIN";
-
-  const supabase = createBrowserClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-  );
 
   // Main Tab Navigation state
   const [activeMainTab, setActiveMainTab] = useState<"tables" | "history">("tables");
@@ -279,86 +189,23 @@ export default function TablesPage() {
     printWindow.document.close();
   };
 
-  /* ── 1. QUERIES ────────────────────────────────────────────────── */
+  /* ── 1. QUERIES & REALTIME ─────────────────────────────────────── */
 
-  // Fetch list of tables
-  const { data: tables = [], isLoading: isTablesLoading, refetch: refetchTables } = useQuery<TableSummary[]>({
-    queryKey: ["tables"],
-    queryFn: async () => {
-      const res = await fetch("/api/tables");
-      if (!res.ok) throw new Error("Failed to load tables list");
-      return res.json();
-    }
+  const {
+    tables,
+    isTablesLoading,
+    refetchTables,
+    tableDetail,
+    isDetailLoading,
+    refetchDetail,
+    menuData,
+    receipt,
+    isReceiptLoading,
+  } = useTableData({
+    selectedTableId,
+    addItemsModalOpen,
+    receiptOrderId,
   });
-
-  // Fetch single table detail including open order
-  const { data: tableDetail, isLoading: isDetailLoading, refetch: refetchDetail } = useQuery<TableDetail>({
-    queryKey: ["table-detail", selectedTableId],
-    queryFn: async () => {
-      const res = await fetch(`/api/tables/${selectedTableId}`);
-      if (!res.ok) throw new Error("Failed to retrieve table detail");
-      return res.json();
-    },
-    enabled: !!selectedTableId
-  });
-
-  // Fetch menu options for append menu items grid
-  const { data: menuData } = useQuery<MenuData>({
-    queryKey: ["pos-menu"],
-    queryFn: async () => {
-      const res = await fetch("/api/pos/menu");
-      if (!res.ok) throw new Error("Failed to retrieve menu items");
-      return res.json();
-    },
-    enabled: addItemsModalOpen
-  });
-
-  // Fetch receipt details for printer dialogs
-  const { data: receipt, isLoading: isReceiptLoading } = useQuery<ReceiptPayload>({
-    queryKey: ["receipt", receiptOrderId],
-    queryFn: async () => {
-      const res = await fetch(`/api/pos/receipt/${receiptOrderId}`);
-      if (!res.ok) throw new Error("Failed to fetch receipt payload");
-      return res.json();
-    },
-    enabled: !!receiptOrderId
-  });
-
-  /* ── 2. REALTIME LISTENERS ──────────────────────────────────────── */
-
-  useEffect(() => {
-    const channel = supabase
-      .channel("tables-page-updates")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "restaurant_tables" },
-        () => {
-          queryClient.invalidateQueries({ queryKey: ["tables"] });
-          if (selectedTableId) queryClient.invalidateQueries({ queryKey: ["table-detail", selectedTableId] });
-        }
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "table_orders" },
-        () => {
-          queryClient.invalidateQueries({ queryKey: ["tables"] });
-          if (selectedTableId) queryClient.invalidateQueries({ queryKey: ["table-detail", selectedTableId] });
-        }
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "order_items" },
-        () => {
-          queryClient.invalidateQueries({ queryKey: ["tables"] });
-          if (selectedTableId) queryClient.invalidateQueries({ queryKey: ["table-detail", selectedTableId] });
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [supabase, queryClient, selectedTableId]);
 
   /* ── 3. MUTATIONS ──────────────────────────────────────────────── */
 
@@ -858,151 +705,18 @@ export default function TablesPage() {
       )}
 
       {/* TABLES LAYOUT GRID — PREMIUM AMBIENT CARDS */}
-      {isTablesLoading ? (
-        <div className="flex h-[40vh] w-full items-center justify-center text-primary">
-          <Loader2 className="h-10 w-10 animate-spin" />
-        </div>
-      ) : (
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 animate-fade-in-up [animation-delay:150ms]">
-          {tables.map((table, index) => {
-            const isOccupied = table.status === "OCCUPIED";
-            const isReserved = table.status === "RESERVED";
-            const isVacant = table.status === "VACANT";
-
-            // Rotate through curated restaurant ambiance images
-            const ambientImages = [
-              "https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?w=600&q=80",
-              "https://images.unsplash.com/photo-1414235077428-338989a2e8c0?w=600&q=80",
-              "https://images.unsplash.com/photo-1424847651672-bf20a4b0982b?w=600&q=80",
-              "https://images.unsplash.com/photo-1555396273-367ea4eb4db5?w=600&q=80",
-              "https://images.unsplash.com/photo-1466978913421-dad2ebd01d17?w=600&q=80",
-              "https://images.unsplash.com/photo-1550966871-3ed3cfd8a5d3?w=600&q=80",
-              "https://images.unsplash.com/photo-1579871494447-9811cf80d66c?w=600&q=80",
-              "https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=600&q=80",
-            ];
-            const bgImage = table.imageUrl || ambientImages[index % ambientImages.length];
-
-            return (
-              <div
-                key={table.id}
-                onClick={() => {
-                  setSelectedTableId(table.id);
-                  if (isVacant) {
-                    setOpenOrderModalOpen(true);
-                  } else {
-                    setDetailOpen(true);
-                  }
-                }}
-                className={cn(
-                  "group relative rounded-card overflow-hidden cursor-pointer select-none transition-all duration-300 hover:-translate-y-1.5 hover:shadow-xl",
-                  "h-[200px] sm:h-[220px]"
-                )}
-                style={{ animationDelay: `${index * 40}ms` }}
-              >
-                {/* Background ambient restaurant photo */}
-                <div
-                  className="absolute inset-0 bg-cover bg-center transition-transform duration-700 ease-out group-hover:scale-105"
-                  style={{ backgroundImage: `url('${bgImage}')` }}
-                />
-
-                {/* Dark gradient scrim — stronger at bottom for text readability */}
-                <div className={cn(
-                  "absolute inset-0 transition-opacity duration-300",
-                  isOccupied
-                    ? "bg-gradient-to-t from-black/100 via-black/75 to-primary/20"
-                    : isReserved
-                    ? "bg-gradient-to-t from-black/100 via-black/75 to-warning/20"
-                    : "bg-gradient-to-t from-black/95 via-black/60 to-black/20 group-hover:from-black/90"
-                )} />
-
-                {/* Status glow ring on border */}
-                <div className={cn(
-                  "absolute inset-0 rounded-card ring-inset transition-all duration-300",
-                  isOccupied && "ring-2 ring-primary/60",
-                  isReserved && "ring-2 ring-warning/60",
-                  isVacant && "ring-1 ring-white/10 group-hover:ring-success/40"
-                )} />
-
-                {/* TOP ROW — table number + live status beacon */}
-                <div className="absolute top-3 left-3 right-3 flex items-start justify-between z-10">
-                  <div>
-                    <span className="inline-flex items-center gap-1 bg-black/50 backdrop-blur-sm text-white text-[9px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full border border-white/10">
-                      <Utensils className="h-2.5 w-2.5 opacity-70" />
-                      {table.name}
-                    </span>
-                  </div>
-
-                  {/* Live status beacon */}
-                  <div className={cn(
-                    "flex items-center gap-1 px-2 py-0.5 rounded-full text-[8px] font-black uppercase tracking-widest border backdrop-blur-sm",
-                    isOccupied && "bg-primary/20 border-primary/40 text-primary-foreground",
-                    isReserved && "bg-warning/20 border-warning/40 text-warning",
-                    isVacant && "bg-success/20 border-success/40 text-success"
-                  )}>
-                    <span className="relative flex h-1.5 w-1.5">
-                      {isOccupied && (
-                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-75" />
-                      )}
-                      <span className={cn(
-                        "relative inline-flex rounded-full h-1.5 w-1.5",
-                        isOccupied && "bg-primary",
-                        isReserved && "bg-warning",
-                        isVacant && "bg-success"
-                      )} />
-                    </span>
-                    <span>{isOccupied ? "Occupied" : isReserved ? "Reserved" : "Vacant"}</span>
-                  </div>
-                </div>
-
-                {/* Physical seat dots — decorative corners */}
-                <div className="absolute top-1/2 -translate-y-1/2 left-2 flex flex-col gap-2 pointer-events-none z-10 opacity-60">
-                  <div className={cn("h-2 w-2 rounded-full border border-white/30", isOccupied ? "bg-primary/70" : isReserved ? "bg-warning/70" : "bg-white/20")} />
-                  <div className={cn("h-2 w-2 rounded-full border border-white/30", isOccupied ? "bg-primary/70" : isReserved ? "bg-warning/70" : "bg-white/20")} />
-                </div>
-                <div className="absolute top-1/2 -translate-y-1/2 right-2 flex flex-col gap-2 pointer-events-none z-10 opacity-60">
-                  <div className={cn("h-2 w-2 rounded-full border border-white/30", isOccupied ? "bg-primary/70" : isReserved ? "bg-warning/70" : "bg-white/20")} />
-                  <div className={cn("h-2 w-2 rounded-full border border-white/30", isOccupied ? "bg-primary/70" : isReserved ? "bg-warning/70" : "bg-white/20")} />
-                </div>
-
-                {/* BOTTOM ROW — tag + running total */}
-                <div className="absolute bottom-0 left-0 right-0 p-3 z-10 space-y-1">
-                  {table.currentTag ? (
-                    <p className="text-[10px] text-white font-extrabold uppercase tracking-widest truncate text-shadow-readability" title={table.currentTag}>
-                      {table.currentTag}
-                    </p>
-                  ) : (
-                    <p className="text-[9px] text-white/80 font-black italic text-shadow-readability">
-                      {isVacant ? "Tap to open order" : "No active tag"}
-                    </p>
-                  )}
-
-                  <div className="flex items-center justify-between">
-                    {isOccupied && table.openOrderTotal > 0 ? (
-                      <>
-                        <span className="text-[9px] text-white/90 font-black uppercase text-shadow-readability">Running Bill</span>
-                        <span className="text-base font-black text-white tabular-nums tracking-tight text-shadow-readability">
-                          Rs. {Number(table.openOrderTotal).toLocaleString()}
-                        </span>
-                      </>
-                    ) : (
-                      <span className="text-[9px] text-white/75 font-black text-shadow-readability">
-                        {isVacant ? "No active bill" : isReserved ? "Held for reservation" : ""}
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                {/* Hover action hint */}
-                <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-300 z-10">
-                  <div className="bg-white/15 backdrop-blur-md border border-white/20 rounded-full px-4 py-1.5 text-white text-[10px] font-black uppercase tracking-wider shadow-lg">
-                    {isVacant ? "Open Table" : "View Order"}
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
+      <TableGrid
+        tables={tables}
+        isLoading={isTablesLoading}
+        onSelectTable={(table) => {
+          setSelectedTableId(table.id);
+          if (table.status === "VACANT") {
+            setOpenOrderModalOpen(true);
+          } else {
+            setDetailOpen(true);
+          }
+        }}
+      />
         </>
       )}
 

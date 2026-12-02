@@ -1,3 +1,4 @@
+import { getErrorStatus, getErrorMessage } from "@/lib/errors";
 import { requireRole } from "@/services/auth.service";
 import { Role } from "@/generated/prisma/client";
 import { superuserPrisma } from "@/lib/prisma";
@@ -72,10 +73,10 @@ export async function GET(request: Request) {
     });
 
     return NextResponse.json(items);
-  } catch (error: any) {
-    const status = error.statusCode || 500;
+  } catch (error: unknown) {
+    const status = getErrorStatus(error) || 500;
     return NextResponse.json(
-      { error: error.message || "Internal Server Error" },
+      { error: getErrorMessage(error, "Internal Server Error") },
       { status }
     );
   }
@@ -101,10 +102,10 @@ export async function POST(request: Request) {
     const { name, price, categoryId, imageUrl } = result.data;
     const item = await createMenuItem(caller.id, name, price, categoryId, imageUrl);
     return NextResponse.json(item);
-  } catch (error: any) {
-    const status = error.statusCode || 500;
+  } catch (error: unknown) {
+    const status = getErrorStatus(error) || 500;
     return NextResponse.json(
-      { error: error.message || "Internal Server Error" },
+      { error: getErrorMessage(error, "Internal Server Error") },
       { status }
     );
   }

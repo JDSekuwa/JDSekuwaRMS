@@ -1,3 +1,4 @@
+import { getErrorStatus, getErrorMessage } from "@/lib/errors";
 import { requireRole } from "@/services/auth.service";
 import { createOpeningBalanceEntry } from "@/services/credit.service";
 import { Role } from "@/generated/prisma/client";
@@ -38,10 +39,10 @@ export async function POST(request: Request) {
     serverCache.invalidate("dashboard");
 
     return NextResponse.json(result);
-  } catch (error: any) {
-    const status = error.statusCode || 500;
+  } catch (error: unknown) {
+    const status = getErrorStatus(error) || 500;
     return NextResponse.json(
-      { error: error.message || "Failed to create legacy customer opening balance." },
+      { error: getErrorMessage(error, "Failed to create legacy customer opening balance.") },
       { status }
     );
   }

@@ -6,25 +6,17 @@ import { StatCard } from "@/components/ui/stat-card";
 import { PaginationControls } from "@/components/ui/pagination-controls";
 import {
   DollarSign,
-  ShoppingCart,
-  Users,
-  Bed,
   Calendar,
   Loader2,
   ArrowUpDown,
   TrendingUp,
   Receipt,
-  CreditCard,
-  Info
+  CreditCard
 } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn, formatRs as rs } from "@/lib/utils";
 import type { SalesReportResponse } from "@/services/reports.service";
 
 export type SalesFilterPreset = "today" | "7days" | "15days" | "30days" | "custom";
-
-function rs(n: number): string {
-  return `Rs. ${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
 
 function computeFilterDates(preset: SalesFilterPreset): { startDate: string; endDate: string } {
   const end = new Date();
@@ -191,201 +183,60 @@ export function MonthlySalesReport({ onDateRangeChange }: MonthlySalesReportProp
       {summary && !isLoading && (
         <div className="space-y-6">
           {/* 1. Primary Executive Stat Cards */}
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-            <StatCard
-              title="Overall Sales"
-              value={rs(summary.totalSales)}
-              icon={<DollarSign />}
-              description={`Gross sales (${summary.startDate} to ${summary.endDate})`}
-            />
-            <StatCard
-              title="Sales on Credit"
-              value={rs(summary.creditSales)}
-              icon={<CreditCard />}
-              delta={{
-                value: summary.totalSales > 0
-                  ? `${((summary.creditSales / summary.totalSales) * 100).toFixed(1)}%`
-                  : "0.0%",
-                isPos: false,
-                label: "of sales",
-              }}
-              description={`Credit Still Due: ${rs(summary.creditStillDue)}`}
-            />
-            <StatCard
-              title="Overall Expenses"
-              value={rs(summary.totalExpenses)}
-              icon={<Receipt />}
-              description="Inventory purchases & operational supplies"
-              className="border-t-danger"
-            />
-            <StatCard
-              title="Net Operating Balance"
-              value={rs(summary.netProfit)}
-              icon={<TrendingUp />}
-              delta={{
-                value: summary.totalSales > 0
-                  ? `${((summary.netProfit / summary.totalSales) * 100).toFixed(1)}%`
-                  : "0%",
-                isPos: summary.netProfit >= 0,
-                label: "Net margin",
-              }}
-              description="Gross sales minus operational expenses"
-              className={summary.netProfit >= 0 ? "border-t-success" : "border-t-danger"}
-            />
-          </div>
+          {(() => {
+            const isSuperAdminView = summary.cogs !== null && summary.accountingNetProfit !== null;
+            const displayProfit = isSuperAdminView ? summary.accountingNetProfit! : summary.netProfit;
+            const profitDescription = isSuperAdminView
+              ? summary.writeOffs && summary.writeOffs > 0
+                ? `After COGS, operational expenses & ${rs(summary.writeOffs)} write-offs`
+                : "Total sales minus COGS & operational expenses"
+              : "Total sales minus total expenses";
 
-          {/* 2. Revenue Channels Breakdown Cards */}
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            <StatCard
-              title="Quick-Sell Sales"
-              value={rs(summary.quickSales)}
-              icon={<ShoppingCart />}
-              description="POS direct counter receipts"
-            />
-            <StatCard
-              title="Table Dine-in Sales"
-              value={rs(summary.tableSales)}
-              icon={<Users />}
-              description="Completed table dine-in orders"
-            />
-            <StatCard
-              title="Room/Stay Sales"
-              value={rs(summary.roomSales)}
-              icon={<Bed />}
-              description="Lodging & in-room stay dining"
-            />
-          </div>
-
-          {/* 3. Revenue & Expense Accounting Breakdown Table */}
-          <div className="rounded-card border border-border bg-card p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-border pb-3">
-              <div>
-                <h4 className="text-sm font-bold text-ink">
-                  Revenue & Expense Accounting Breakdown
-                </h4>
-                <p className="text-xs text-ink-muted mt-0.5">
-                  Filtered Period: {summary.startDate} &mdash; {summary.endDate}
-                </p>
+            return (
+              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+                <StatCard
+                  title="Total Sales"
+                  value={rs(summary.totalSales)}
+                  icon={<DollarSign />}
+                  description={`Gross sales (${summary.startDate} to ${summary.endDate})`}
+                />
+                <StatCard
+                  title="Credit Sales"
+                  value={rs(summary.creditSales)}
+                  icon={<CreditCard />}
+                  delta={{
+                    value: summary.totalSales > 0
+                      ? `${((summary.creditSales / summary.totalSales) * 100).toFixed(1)}%`
+                      : "0.0%",
+                    isPos: false,
+                    label: "of sales",
+                  }}
+                  description={`Still Due: ${rs(summary.creditStillDue)}`}
+                />
+                <StatCard
+                  title="Expenses"
+                  value={rs(summary.totalExpenses)}
+                  icon={<Receipt />}
+                  description={`Purchases: ${rs(summary.purchaseExpenses)} · Operational: ${rs(summary.operationalExpenses)}`}
+                  className="border-t-danger"
+                />
+                <StatCard
+                  title="Net Profit"
+                  value={rs(displayProfit)}
+                  icon={<TrendingUp />}
+                  delta={{
+                    value: summary.totalSales > 0
+                      ? `${((displayProfit / summary.totalSales) * 100).toFixed(1)}%`
+                      : "0.0%",
+                    isPos: displayProfit >= 0,
+                    label: "Net margin",
+                  }}
+                  description={profitDescription}
+                  className={displayProfit >= 0 ? "border-t-success" : "border-t-danger"}
+                />
               </div>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-ink">
-                <thead>
-                  <tr className="border-b border-border text-ink-muted/80 text-left font-bold bg-surface-sunken/40">
-                    <th className="py-2.5 px-4">Financial Category / Stream</th>
-                    <th className="py-2.5 px-4 text-right">Accounting Code</th>
-                    <th className="py-2.5 px-4 text-right">Share / Ratio (%)</th>
-                    <th className="py-2.5 px-4 text-right">Amount (NPR)</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  <tr>
-                    <td className="py-2.5 px-4 font-semibold">POS Quick-Sell Revenue</td>
-                    <td className="py-2.5 px-4 text-right font-mono text-ink-muted">REV-QSELL</td>
-                    <td className="py-2.5 px-4 text-right font-mono text-ink-muted">
-                      {summary.totalSales > 0
-                        ? `${((summary.quickSales / summary.totalSales) * 100).toFixed(1)}%`
-                        : "0.0%"}
-                    </td>
-                    <td className="py-2.5 px-4 text-right font-mono font-bold text-success">
-                      {rs(summary.quickSales)}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td className="py-2.5 px-4 font-semibold">Table Dine-in Revenue</td>
-                    <td className="py-2.5 px-4 text-right font-mono text-ink-muted">REV-TDINE</td>
-                    <td className="py-2.5 px-4 text-right font-mono text-ink-muted">
-                      {summary.totalSales > 0
-                        ? `${((summary.tableSales / summary.totalSales) * 100).toFixed(1)}%`
-                        : "0.0%"}
-                    </td>
-                    <td className="py-2.5 px-4 text-right font-mono font-bold text-success">
-                      {rs(summary.tableSales)}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td className="py-2.5 px-4 font-semibold">Rooms Lodging Revenue</td>
-                    <td className="py-2.5 px-4 text-right font-mono text-ink-muted">REV-ROOM</td>
-                    <td className="py-2.5 px-4 text-right font-mono text-ink-muted">
-                      {summary.totalSales > 0
-                        ? `${((summary.roomSales / summary.totalSales) * 100).toFixed(1)}%`
-                        : "0.0%"}
-                    </td>
-                    <td className="py-2.5 px-4 text-right font-mono font-bold text-success">
-                      {rs(summary.roomSales)}
-                    </td>
-                  </tr>
-                  <tr className="bg-surface-sunken/60 font-bold">
-                    <td className="py-3 px-4">Total Gross Receipts</td>
-                    <td className="py-3 px-4 text-right font-mono text-ink-muted">REV-TOTAL</td>
-                    <td className="py-3 px-4 text-right font-mono text-ink-muted">100.0%</td>
-                    <td className="py-3 px-4 text-right font-mono text-primary font-bold">
-                      {rs(summary.totalSales)}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td className="py-2.5 px-4 font-semibold">Sales on Credit</td>
-                    <td className="py-2.5 px-4 text-right font-mono text-ink-muted">REV-CREDIT</td>
-                    <td className="py-2.5 px-4 text-right font-mono text-ink-muted">
-                      {summary.totalSales > 0
-                        ? `${((summary.creditSales / summary.totalSales) * 100).toFixed(1)}%`
-                        : "0.0%"}
-                    </td>
-                    <td className="py-2.5 px-4 text-right font-mono font-bold text-warning">
-                      {rs(summary.creditSales)}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td className="py-2.5 px-4 font-semibold">
-                      <span className="inline-flex items-center gap-1.5">
-                        <span>Credit Still Due</span>
-                        <span
-                          title="Outstanding unpaid balance of credit sales originating within the selected report period (includes payments received after the period)."
-                          className="inline-flex items-center text-ink-muted hover:text-ink cursor-help"
-                          aria-label="Outstanding unpaid balance of credit sales originating within the selected report period (includes payments received after the period)."
-                        >
-                          <Info className="h-3.5 w-3.5" />
-                        </span>
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-4 text-right font-mono text-ink-muted">REC-OUT</td>
-                    <td className="py-2.5 px-4 text-right font-mono text-ink-muted">—</td>
-                    <td className="py-2.5 px-4 text-right font-mono font-bold text-danger">
-                      {rs(summary.creditStillDue)}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td className="py-2.5 px-4 font-semibold">Inventory &amp; Supply Purchase Cost</td>
-                    <td className="py-2.5 px-4 text-right font-mono text-ink-muted">EXP-PURCH</td>
-                    <td className="py-2.5 px-4 text-right font-mono text-ink-muted">
-                      {summary.totalSales > 0
-                        ? `${((summary.totalExpenses / summary.totalSales) * 100).toFixed(1)}%`
-                        : "-"}
-                    </td>
-                    <td className="py-2.5 px-4 text-right font-mono font-bold text-danger">
-                      - {rs(summary.totalExpenses)}
-                    </td>
-                  </tr>
-                  <tr className="bg-surface-sunken font-bold text-sm">
-                    <td className="py-3 px-4">Net Operating Balance</td>
-                    <td className="py-3 px-4 text-right font-mono text-ink-muted">NET-BALANCE</td>
-                    <td className="py-3 px-4 text-right font-mono text-ink-muted">
-                      {summary.totalSales > 0
-                        ? `${((summary.netProfit / summary.totalSales) * 100).toFixed(1)}%`
-                        : "0.0%"}
-                    </td>
-                    <td className={cn(
-                      "py-3 px-4 text-right font-mono",
-                      summary.netProfit >= 0 ? "text-success" : "text-danger"
-                    )}>
-                      {rs(summary.netProfit)}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
+            );
+          })()}
 
           {/* 4. Day-by-Day Sales & Expense Ledger */}
           <div className="rounded-card border border-border bg-card p-6 space-y-4">
@@ -421,7 +272,15 @@ export function MonthlySalesReport({ onDateRangeChange }: MonthlySalesReportProp
                     <th className="py-2.5 px-4 text-right">Room Stays (NPR)</th>
                     <th className="py-2.5 px-4 text-right">Total Sales (NPR)</th>
                     <th className="py-2.5 px-4 text-right">Expenses (NPR)</th>
-                    <th className="py-2.5 px-4 text-right">Net Balance (NPR)</th>
+                    {summary.cogs !== null ? (
+                      <>
+                        <th className="py-2.5 px-4 text-right">COGS (NPR)</th>
+                        <th className="py-2.5 px-4 text-right">Gross Profit (NPR)</th>
+                        <th className="py-2.5 px-4 text-right">Net Profit (NPR)</th>
+                      </>
+                    ) : (
+                      <th className="py-2.5 px-4 text-right">Net Balance (NPR)</th>
+                    )}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
@@ -461,18 +320,38 @@ export function MonthlySalesReport({ onDateRangeChange }: MonthlySalesReportProp
                         )}>
                           {row.totalExpenses > 0 ? `- ${rs(row.totalExpenses)}` : rs(0)}
                         </td>
-                        <td className={cn(
-                          "py-2.5 px-4 text-right font-mono font-bold",
-                          row.netProfit > 0 ? "text-success" : row.netProfit < 0 ? "text-danger" : "text-ink"
-                        )}>
-                          {rs(row.netProfit)}
-                        </td>
+                        {summary.cogs !== null ? (
+                          <>
+                            <td className="py-2.5 px-4 text-right font-mono text-ink-muted">
+                              {rs(row.cogs ?? 0)}
+                            </td>
+                            <td className={cn(
+                              "py-2.5 px-4 text-right font-mono font-semibold",
+                              (row.grossProfit ?? 0) > 0 ? "text-success" : (row.grossProfit ?? 0) < 0 ? "text-danger" : "text-ink"
+                            )}>
+                              {rs(row.grossProfit ?? 0)}
+                            </td>
+                            <td className={cn(
+                              "py-2.5 px-4 text-right font-mono font-bold",
+                              (row.accountingNetProfit ?? 0) > 0 ? "text-success" : (row.accountingNetProfit ?? 0) < 0 ? "text-danger" : "text-ink"
+                            )}>
+                              {rs(row.accountingNetProfit ?? 0)}
+                            </td>
+                          </>
+                        ) : (
+                          <td className={cn(
+                            "py-2.5 px-4 text-right font-mono font-bold",
+                            row.netProfit > 0 ? "text-success" : row.netProfit < 0 ? "text-danger" : "text-ink"
+                          )}>
+                            {rs(row.netProfit)}
+                          </td>
+                        )}
                       </tr>
                     );
                   })}
                   {sortedBreakdown.length === 0 && (
                     <tr>
-                      <td colSpan={7} className="py-8 text-center text-ink-muted italic">
+                      <td colSpan={summary.cogs !== null ? 9 : 7} className="py-8 text-center text-ink-muted italic">
                         No sales or expense records found in this date range.
                       </td>
                     </tr>
@@ -497,12 +376,32 @@ export function MonthlySalesReport({ onDateRangeChange }: MonthlySalesReportProp
                       <td className="py-3 px-4 text-right font-mono text-danger text-sm">
                         - {rs(summary.totalExpenses)}
                       </td>
-                      <td className={cn(
-                        "py-3 px-4 text-right font-mono text-sm",
-                        summary.netProfit >= 0 ? "text-success" : "text-danger"
-                      )}>
-                        {rs(summary.netProfit)}
-                      </td>
+                      {summary.cogs !== null ? (
+                        <>
+                          <td className="py-3 px-4 text-right font-mono text-ink text-sm">
+                            {rs(summary.cogs)}
+                          </td>
+                          <td className={cn(
+                            "py-3 px-4 text-right font-mono text-sm",
+                            (summary.grossProfit ?? 0) >= 0 ? "text-success" : "text-danger"
+                          )}>
+                            {rs(summary.grossProfit ?? 0)}
+                          </td>
+                          <td className={cn(
+                            "py-3 px-4 text-right font-mono text-sm",
+                            (summary.accountingNetProfit ?? 0) >= 0 ? "text-success" : "text-danger"
+                          )}>
+                            {rs(summary.accountingNetProfit ?? 0)}
+                          </td>
+                        </>
+                      ) : (
+                        <td className={cn(
+                          "py-3 px-4 text-right font-mono text-sm",
+                          summary.netProfit >= 0 ? "text-success" : "text-danger"
+                        )}>
+                          {rs(summary.netProfit)}
+                        </td>
+                      )}
                     </tr>
                   </tfoot>
                 )}

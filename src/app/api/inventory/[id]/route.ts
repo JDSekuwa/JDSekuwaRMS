@@ -1,3 +1,4 @@
+import { getErrorStatus, getErrorMessage, getErrorCode } from "@/lib/errors";
 import { requireRole } from "@/services/auth.service";
 import { updateRawItem, deleteRawItem } from "@/services/inventory.service";
 import { Role, Unit } from "@/generated/prisma/client";
@@ -36,16 +37,16 @@ export async function PUT(
     serverCache.invalidate("dashboard");
 
     return NextResponse.json(updated);
-  } catch (error: any) {
-    if (error.code === "P2002") {
+  } catch (error: unknown) {
+    if (getErrorCode(error) === "P2002") {
       return NextResponse.json(
         { error: "A raw item with this name already exists." },
         { status: 400 }
       );
     }
-    const status = error.statusCode || 500;
+    const status = getErrorStatus(error) || 500;
     return NextResponse.json(
-      { error: error.message || "Failed to update raw item" },
+      { error: getErrorMessage(error, "Failed to update raw item") },
       { status }
     );
   }
@@ -65,10 +66,10 @@ export async function DELETE(
     serverCache.invalidate("dashboard");
 
     return NextResponse.json(res);
-  } catch (error: any) {
-    const status = error.statusCode || 500;
+  } catch (error: unknown) {
+    const status = getErrorStatus(error) || 500;
     return NextResponse.json(
-      { error: error.message || "Failed to delete raw item" },
+      { error: getErrorMessage(error, "Failed to delete raw item") },
       { status }
     );
   }

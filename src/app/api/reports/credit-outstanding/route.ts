@@ -1,3 +1,4 @@
+import { getErrorStatus, getErrorMessage } from "@/lib/errors";
 import { requireRole } from "@/services/auth.service";
 import { getCreditOutstandingReport } from "@/services/reports.service";
 import { Role } from "@/generated/prisma/client";
@@ -8,10 +9,10 @@ export async function GET() {
     const profile = await requireRole([Role.ADMIN, Role.SUPER_ADMIN]);
     const report = await getCreditOutstandingReport(profile.id);
     return NextResponse.json(report);
-  } catch (error: any) {
-    const status = error.statusCode || 500;
+  } catch (error: unknown) {
+    const status = getErrorStatus(error) || 500;
     return NextResponse.json(
-      { error: error.message || "Internal Server Error" },
+      { error: getErrorMessage(error, "Internal Server Error") },
       { status }
     );
   }

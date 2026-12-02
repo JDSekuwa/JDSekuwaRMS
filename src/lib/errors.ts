@@ -76,4 +76,35 @@ export class NotFoundError extends Error {
   }
 }
 
+/**
+ * Safely extracts an error message from an unknown caught value.
+ */
+export function getErrorMessage(error: unknown, fallback = "Internal server error"): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === "string" && error.trim().length > 0) return error;
+  return fallback;
+}
+
+/**
+ * Safely extracts an HTTP statusCode from an unknown caught value.
+ */
+export function getErrorStatus(error: unknown, fallback = 500): number {
+  if (typeof error === "object" && error !== null && "statusCode" in error) {
+    const code = (error as { statusCode?: unknown }).statusCode;
+    if (typeof code === "number") return code;
+  }
+  return fallback;
+}
+
+/**
+ * Safely extracts a Prisma/DB error code from an unknown caught value.
+ */
+export function getErrorCode(error: unknown): string | undefined {
+  if (typeof error === "object" && error !== null && "code" in error) {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === "string") return code;
+  }
+  return undefined;
+}
+
 

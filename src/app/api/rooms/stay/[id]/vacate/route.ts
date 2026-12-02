@@ -1,3 +1,4 @@
+import { getErrorStatus, getErrorMessage } from "@/lib/errors";
 import { requireRole } from "@/services/auth.service";
 import { vacateRoomStay } from "@/services/rooms.service";
 import { Role } from "@/generated/prisma/client";
@@ -21,10 +22,10 @@ export async function POST(
 
     const result = await vacateRoomStay(id, profile.id, reason);
     return NextResponse.json(result);
-  } catch (error: any) {
-    const status = error.statusCode || 500;
+  } catch (error: unknown) {
+    const status = getErrorStatus(error) || 500;
     return NextResponse.json(
-      { error: error.message || "Failed to vacate room stay" },
+      { error: getErrorMessage(error, "Failed to vacate room stay") },
       { status }
     );
   }

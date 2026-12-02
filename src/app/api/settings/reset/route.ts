@@ -1,3 +1,4 @@
+import { getErrorStatus, getErrorMessage } from "@/lib/errors";
 import { requireRole } from "@/services/auth.service";
 import { superuserPrisma } from "@/lib/prisma";
 import { Role } from "@/generated/prisma/client";
@@ -43,11 +44,11 @@ export async function POST() {
       success: true,
       message: "Seeded business and transactional database tables cleared successfully."
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[Database Reset Error]:", error);
-    const status = error.statusCode || 500;
+    const status = getErrorStatus(error) || 500;
     return NextResponse.json(
-      { error: error.message || "Failed to reset database." },
+      { error: getErrorMessage(error, "Failed to reset database.") },
       { status }
     );
   }

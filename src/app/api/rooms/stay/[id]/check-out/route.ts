@@ -1,3 +1,4 @@
+import { getErrorStatus, getErrorMessage } from "@/lib/errors";
 import { requireRole } from "@/services/auth.service";
 import { checkOut } from "@/services/rooms.service";
 import { Role, PaymentType } from "@/generated/prisma/client";
@@ -28,10 +29,10 @@ export async function POST(
 
     const checkoutData = await checkOut(roomStayId, result.data.paymentType, profile.id);
     return NextResponse.json(checkoutData);
-  } catch (error: any) {
-    const status = error.statusCode || 500;
+  } catch (error: unknown) {
+    const status = getErrorStatus(error) || 500;
     return NextResponse.json(
-      { error: error.message || "Internal Server Error" },
+      { error: getErrorMessage(error, "Internal Server Error") },
       { status }
     );
   }

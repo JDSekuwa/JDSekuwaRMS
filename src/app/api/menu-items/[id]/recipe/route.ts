@@ -1,3 +1,4 @@
+import { getErrorStatus, getErrorMessage } from "@/lib/errors";
 import { requireRole } from "@/services/auth.service";
 import { upsertRecipe, computeCostPerUnit } from "@/services/inventory.service";
 import { Role } from "@/generated/prisma/client";
@@ -47,10 +48,10 @@ export async function GET(
     const costPerUnit = await computeCostPerUnit(menuItemId);
 
     return NextResponse.json({ recipe, costPerUnit });
-  } catch (error: any) {
-    const status = error.statusCode || 500;
+  } catch (error: unknown) {
+    const status = getErrorStatus(error) || 500;
     return NextResponse.json(
-      { error: error.message || "Internal Server Error" },
+      { error: getErrorMessage(error, "Internal Server Error") },
       { status }
     );
   }
@@ -81,10 +82,10 @@ export async function PUT(
 
     const data = await upsertRecipe(menuItemId, lines);
     return NextResponse.json(data);
-  } catch (error: any) {
-    const status = error.statusCode || 500;
+  } catch (error: unknown) {
+    const status = getErrorStatus(error) || 500;
     return NextResponse.json(
-      { error: error.message || "Internal Server Error" },
+      { error: getErrorMessage(error, "Internal Server Error") },
       { status }
     );
   }

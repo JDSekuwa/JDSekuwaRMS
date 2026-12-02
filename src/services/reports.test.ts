@@ -115,7 +115,7 @@ describe("Reports Service Integration Tests (Stage B-7)", () => {
     const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
 
     // 1. Single day range
-    const singleDayReport = await getSalesReport({ start: today, end: today }, adminId);
+    const singleDayReport = await getSalesReport({ start: today, end: today }, superadminId);
     expect(singleDayReport).toBeDefined();
     expect(singleDayReport.summary.startDate).toBe(todayStr);
     expect(singleDayReport.summary.endDate).toBe(todayStr);
@@ -132,7 +132,7 @@ describe("Reports Service Integration Tests (Stage B-7)", () => {
     // 2. Multi-day range (e.g. 7 days)
     const sevenDaysAgo = new Date(today);
     sevenDaysAgo.setDate(today.getDate() - 6);
-    const multiDayReport = await getSalesReport({ start: sevenDaysAgo, end: today }, adminId);
+    const multiDayReport = await getSalesReport({ start: sevenDaysAgo, end: today }, superadminId);
     expect(multiDayReport).toBeDefined();
     expect(multiDayReport.dailyBreakdown.length).toBe(7);
     expect(multiDayReport.summary.totalSales).toBeGreaterThanOrEqual(500.00);
@@ -142,10 +142,13 @@ describe("Reports Service Integration Tests (Stage B-7)", () => {
     expect(Math.abs(sumDailyTotal - multiDayReport.summary.totalSales)).toBeLessThan(0.01);
   });
 
-  it("should reject WORKER callers from accessing getSalesReport", async () => {
+  it("should reject non-Super-Admin callers from accessing getSalesReport", async () => {
     const today = new Date();
     await expect(
       getSalesReport({ start: today, end: today }, workerId)
+    ).rejects.toThrow(ForbiddenError);
+    await expect(
+      getSalesReport({ start: today, end: today }, adminId)
     ).rejects.toThrow(ForbiddenError);
   });
 
@@ -190,7 +193,7 @@ describe("Reports Service Integration Tests (Stage B-7)", () => {
     const historicalDate = new Date("2035-05-01T12:00:00.000");
 
     try {
-      const baseline = await getSalesReport({ start: rangeStart, end: rangeEnd }, adminId);
+      const baseline = await getSalesReport({ start: rangeStart, end: rangeEnd }, superadminId);
       expect(baseline.summary.creditSales).toBe(0);
       expect(baseline.summary.totalSales).toBe(0);
 
@@ -292,7 +295,7 @@ describe("Reports Service Integration Tests (Stage B-7)", () => {
       });
       createdLedgerIds.push(l6.id);
 
-      const report = await getSalesReport({ start: rangeStart, end: rangeEnd }, adminId);
+      const report = await getSalesReport({ start: rangeStart, end: rangeEnd }, superadminId);
 
       // Period creditSales = 1000 + 500.50 + 800 + 400 = 2700.50
       expect(report.summary.creditSales).toBe(2700.5);
@@ -301,10 +304,10 @@ describe("Reports Service Integration Tests (Stage B-7)", () => {
 
       // Invalid date range guards
       await expect(
-        getSalesReport({ start: rangeEnd, end: rangeStart }, adminId)
+        getSalesReport({ start: rangeEnd, end: rangeStart }, superadminId)
       ).rejects.toThrow("startDate cannot be after endDate");
       await expect(
-        getSalesReport({ start: new Date("invalid"), end: rangeEnd }, adminId)
+        getSalesReport({ start: new Date("invalid"), end: rangeEnd }, superadminId)
       ).rejects.toThrow("Invalid date range");
     } finally {
       if (createdLedgerIds.length > 0) {
@@ -358,7 +361,7 @@ describe("Reports Service Integration Tests (Stage B-7)", () => {
         },
       });
 
-      const report = await getSalesReport({ start, end }, adminId);
+      const report = await getSalesReport({ start, end }, superadminId);
       expect(report.summary.creditSales).toBe(5000);
       expect(report.summary.creditStillDue).toBe(2000);
     } finally {
@@ -369,6 +372,71 @@ describe("Reports Service Integration Tests (Stage B-7)", () => {
         await superuserPrisma.creditLedger.delete({
           where: { id: ledgerId },
         });
+      }
+    }
+  });
+
+  it("should include operationalExpenses in totalExpenses and gate COGS/profit fields to SUPER_ADMIN", async () => {
+    const start = new Date("2037-05-10T00:00:00.000");
+    const end = new Date("2037-05-12T23:59:59.999");
+    let categoryId: string | null = null;
+    let expenseId: string | null = null;
+    let quickSaleId: string | null = null;
+
+    try {
+      const category = await superuserPrisma.expenseCategory.create({
+        data: { name: `Test Expense Cat ${Date.now()}` },
+      });
+      categoryId = category.id;
+
+      const expense = await superuserPrisma.expense.create({
+        data: {
+          title: "LPG Cylinder Refill",
+          categoryId: category.id,
+          amount: 1500,
+          date: new Date("2037-05-11T10:00:00.000"),
+          recordedById: adminId,
+        },
+      });
+      expenseId = expense.id;
+
+      const qs = await superuserPrisma.quickSale.create({
+        data: {
+          subtotal: 4000,
+          total: 4000,
+          paymentType: "CASH",
+          cashierId: adminId,
+          createdAt: new Date("2037-05-11T15:00:00.000"),
+        },
+      });
+      quickSaleId = qs.id;
+
+      await expect(
+        getSalesReport({ start, end }, adminId)
+      ).rejects.toThrow(ForbiddenError);
+
+      const superReport = await getSalesReport({ start, end }, superadminId);
+      expect(superReport.summary.totalSales).toBe(4000);
+      expect(superReport.summary.operationalExpenses).toBe(1500);
+      expect(superReport.summary.totalExpenses).toBe(1500);
+      expect(superReport.summary.netProfit).toBe(2500);
+      expect(superReport.summary.cogs).toBe(0);
+      expect(superReport.summary.grossProfit).toBe(4000);
+      expect(superReport.summary.writeOffs).toBe(0);
+      expect(superReport.summary.accountingNetProfit).toBe(2500);
+      const superDay = superReport.dailyBreakdown.find((d) => d.date === "2037-05-11");
+      expect(superDay?.cogs).toBe(0);
+      expect(superDay?.grossProfit).toBe(4000);
+      expect(superDay?.accountingNetProfit).toBe(2500);
+    } finally {
+      if (quickSaleId) {
+        await superuserPrisma.quickSale.delete({ where: { id: quickSaleId } });
+      }
+      if (expenseId) {
+        await superuserPrisma.expense.delete({ where: { id: expenseId } });
+      }
+      if (categoryId) {
+        await superuserPrisma.expenseCategory.delete({ where: { id: categoryId } });
       }
     }
   });

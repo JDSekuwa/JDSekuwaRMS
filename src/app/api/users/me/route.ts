@@ -1,3 +1,4 @@
+import { getErrorMessage } from "@/lib/errors";
 import { getCachedUser } from "@/services/auth.service";
 import { Role } from "@/generated/prisma/client";
 import { NextResponse } from "next/server";
@@ -17,9 +18,9 @@ export async function GET() {
       imageUrl: user.user_metadata?.imageUrl || null,
       role: user.app_metadata?.role || Role.WORKER
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     return NextResponse.json(
-      { error: error.message || "Failed to fetch profile." },
+      { error: getErrorMessage(error, "Failed to fetch profile.") },
       { status: 500 }
     );
   }

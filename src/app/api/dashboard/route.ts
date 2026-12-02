@@ -1,3 +1,4 @@
+import { getErrorStatus, getErrorMessage } from "@/lib/errors";
 import { requireRole } from "@/services/auth.service";
 import { getDashboardData } from "@/services/dashboard.service";
 import { Role } from "@/generated/prisma/client";
@@ -18,10 +19,10 @@ export async function GET() {
     serverCache.set(cacheKey, data, 5); // Cache dashboard for 5 seconds
     
     return NextResponse.json(data);
-  } catch (error: any) {
-    const status = error.statusCode || 500;
+  } catch (error: unknown) {
+    const status = getErrorStatus(error) || 500;
     return NextResponse.json(
-      { error: error.message || "Internal Server Error" },
+      { error: getErrorMessage(error, "Internal Server Error") },
       { status }
     );
   }

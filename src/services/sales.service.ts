@@ -29,18 +29,22 @@ export async function createQuickSale(
   return await prisma.$transaction(async (tx) => {
     await setSessionContext(tx, cashier.role, cashierId);
 
-    // 1. Calculate totals from database MenuItem prices
+    // 1. Batch-fetch MenuItems and calculate totals
+    const uniqueMenuIds = Array.from(new Set(items.map((i) => i.menuItemId)));
+    const menuRows = await tx.menuItem.findMany({
+      where: { id: { in: uniqueMenuIds } },
+    });
+    const menuMap = new Map(menuRows.map((m) => [m.id, m]));
+
     let subtotal = 0;
     const itemsWithPrices = [];
 
     for (const item of items) {
-      const menu = await tx.menuItem.findUnique({
-        where: { id: item.menuItemId }
-      });
+      const menu = menuMap.get(item.menuItemId);
       if (!menu) {
         throw new Error(`Menu item not found: ${item.menuItemId}`);
       }
-      
+
       const price = Number(menu.price);
       subtotal += price * item.qty;
       itemsWithPrices.push({ ...item, price });
@@ -59,20 +63,21 @@ export async function createQuickSale(
       }
     });
 
-    // 3. Deduct stock levels and write OrderItems
+    // 3. Deduct stock levels and batch-write OrderItems
+    const orderItemsData = [];
     for (const item of itemsWithPrices) {
       const deductions = await deductForSale(item.menuItemId, item.qty, item.rawQtyOverride, tx);
-
-      await tx.orderItem.create({
-        data: {
-          quickSaleId: quickSale.id,
-          menuItemId: item.menuItemId,
-          qty: item.qty,
-          unitPrice: item.price,
-          rawQtyOverride: item.rawQtyOverride !== undefined ? item.rawQtyOverride : null,
-          rawDeductions: deductions,
-        }
+      orderItemsData.push({
+        quickSaleId: quickSale.id,
+        menuItemId: item.menuItemId,
+        qty: item.qty,
+        unitPrice: item.price,
+        rawQtyOverride: item.rawQtyOverride !== undefined ? item.rawQtyOverride : null,
+        rawDeductions: deductions,
       });
+    }
+    if (orderItemsData.length > 0) {
+      await tx.orderItem.createMany({ data: orderItemsData });
     }
 
     // 4. Create credit entry if CREDIT payment
@@ -381,27 +386,30 @@ export async function addItemsToTableOrder(
     });
     const nextRound = (maxRoundResult._max.round ?? 0) + 1;
 
-    const createdItems = [];
-    for (const item of items) {
-      const menu = await tx.menuItem.findUnique({
-        where: { id: item.menuItemId }
-      });
+    const uniqueMenuIds = Array.from(new Set(items.map((i) => i.menuItemId)));
+    const menuRows = await tx.menuItem.findMany({
+      where: { id: { in: uniqueMenuIds } },
+    });
+    const menuMap = new Map(menuRows.map((m) => [m.id, m]));
+
+    const orderItemsData = items.map((item) => {
+      const menu = menuMap.get(item.menuItemId);
       if (!menu) {
         throw new Error(`Menu item not found: ${item.menuItemId}`);
       }
+      return {
+        tableOrderId,
+        menuItemId: item.menuItemId,
+        qty: item.qty,
+        unitPrice: menu.price,
+        rawQtyOverride: item.rawQtyOverride !== undefined ? item.rawQtyOverride : null,
+        round: nextRound,
+      };
+    });
 
-      const created = await tx.orderItem.create({
-        data: {
-          tableOrderId,
-          menuItemId: item.menuItemId,
-          qty: item.qty,
-          unitPrice: menu.price,
-          rawQtyOverride: item.rawQtyOverride !== undefined ? item.rawQtyOverride : null,
-          round: nextRound,
-        }
-      });
-      createdItems.push(created);
-    }
+    const createdItems = await tx.orderItem.createManyAndReturn({
+      data: orderItemsData,
+    });
 
     await logAction(
       userId,
@@ -705,10 +713,17 @@ export async function mergeTableOrders(
         roundMap.set(r, targetHighestRound + 1 + idx);
       });
 
+      const itemsByNewRound = new Map<number, string[]>();
       for (const item of sourceItems) {
         const newRound = roundMap.get(item.round ?? 1) ?? (targetHighestRound + 1);
-        await tx.orderItem.update({
-          where: { id: item.id },
+        const list = itemsByNewRound.get(newRound) ?? [];
+        list.push(item.id);
+        itemsByNewRound.set(newRound, list);
+      }
+
+      for (const [newRound, ids] of itemsByNewRound.entries()) {
+        await tx.orderItem.updateMany({
+          where: { id: { in: ids } },
           data: {
             tableOrderId: targetTableOrderId,
             round: newRound,
